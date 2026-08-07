@@ -1,0 +1,164 @@
+import { useState } from "react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Camera, Upload, CheckCircle2, User, ShieldCheck } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { useToast } from "@/hooks/use-toast";
+
+interface ReferencePhotoUploadProps {
+  userId: string;
+  currentPhotoUrl?: string | null;
+  onPhotoUpdated?: (newUrl: string) => void;
+}
+
+export function ReferencePhotoUpload({
+  userId,
+  currentPhotoUrl,
+  onPhotoUpdated,
+}: ReferencePhotoUploadProps) {
+  const { toast } = useToast();
+  const [photoUrl, setPhotoUrl] = useState<string | null>(currentPhotoUrl || null);
+  const [uploading, setUploading] = useState(false);
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      toast({
+        title: "Arquivo inválido",
+        description: "Seleciona um arquivo de imagem (JPG, PNG).",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const ext = file.name.split(".").pop() || "jpg";
+      const path = `reference_photos/${userId}/${Date.now()}.${ext}`;
+
+      // Tentar upload para o bucket 'materials' ou 'exam_photos'
+      const { error: uploadError } = await supabase.storage
+        .from("materials")
+        .upload(path, file, { contentType: file.type, upsert: true });
+
+      let publicUrl = "";
+      if (!uploadError) {
+        const { data } = supabase.storage.from("materials").getPublicUrl(path);
+        publicUrl = data.publicUrl;
+      } else {
+        // Fallback para dataUrl local se o storage estiver restrito
+        publicUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(reader.result as string);
+          reader.readAsDataURL(file);
+        });
+      }
+
+      // Atualizar o perfil com a nova foto de referência
+      const { error: updateError } = await (supabase as any)
+        .from("profiles")
+        .update({
+          reference_photo_url: publicUrl,
+          avatar_url: publicUrl,
+        })
+        .eq("id", userId);
+
+      if (updateError) throw updateError;
+
+      setPhotoUrl(publicUrl);
+      if (onPhotoUpdated) onPhotoUpdated(publicUrl);
+
+      toast({
+        title: "✅ Foto de Referência Registada!",
+        description: "A tua foto oficial para verificação facial foi atualizada com sucesso.",
+      });
+    } catch (err: any) {
+      console.error("Erro ao atualizar foto de referência:", err);
+      toast({
+        title: "Erro no envio",
+        description: err?.message || "Não foi possível guardar a foto.",
+        variant: "destructive",
+      });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <Card className="border-blue-200/60 bg-gradient-to-br from-blue-50/60 to-slate-50 overflow-hidden shadow-sm">
+      <CardContent className="p-4 sm:p-5 flex flex-col sm:flex-row items-center gap-4">
+        <div className="relative h-20 w-20 rounded-2xl overflow-hidden bg-slate-900 border-2 border-blue-400/80 shadow-md shrink-0 flex items-center justify-center">
+          {photoUrl ? (
+            <img
+              src={photoUrl}
+              alt="Foto de Referência Oficial"
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <User className="h-10 w-10 text-slate-400" />
+          )}
+          <div className="absolute bottom-0 inset-x-0 bg-blue-600/90 py-0.5 text-center">
+            <span className="text-[9px] font-bold text-white uppercase tracking-wider">OFICIAL</span>
+          </div>
+        </div>
+
+        <div className="flex-1 space-y-1 text-center sm:text-left">
+          <div className="flex items-center justify-center sm:justify-start gap-2">
+            <h4 className="font-semibold text-sm text-slate-900">Foto de Referência Facial</h4>
+            {photoUrl ? (
+              <Badge className="bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20 text-[10px] gap-1">
+                <CheckCircle2 className="h-3 w-3" /> Verificada
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="text-amber-700 border-amber-300 text-[10px]">
+                Pendente
+              </Badge>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            Utilizada pela IA de Reconhecimento Facial para validar a tua identidade durante as provas de exames.
+          </p>
+        </div>
+
+        <div className="shrink-0 w-full sm:w-auto">
+          <label className="cursor-pointer block">
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handleFileChange}
+              disabled={uploading}
+            />
+            <Button
+              size="sm"
+              variant={photoUrl ? "outline" : "default"}
+              className={`w-full sm:w-auto gap-2 text-xs font-medium ${
+                !photoUrl ? "bg-blue-600 hover:bg-blue-700 text-white shadow-sm" : ""
+              }`}
+              disabled={uploading}
+              asChild
+            >
+              <span>
+                {uploading ? (
+                  <Camera className="h-3.5 w-3.5 animate-spin" />
+                ) : photoUrl ? (
+                  <Upload className="h-3.5 w-3.5 text-blue-600" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                )}
+                {uploading
+                  ? "A enviar..."
+                  : photoUrl
+                  ? "Atualizar Foto"
+                  : "Carregar Foto de Referência"}
+              </span>
+            </Button>
+          </label>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

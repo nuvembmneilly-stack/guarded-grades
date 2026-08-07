@@ -1,0 +1,69 @@
+import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { PageHeader } from "@/components/dashboard/StatsCard";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Plus, BookOpen, Users, FolderOpen } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/integrations/supabase/client";
+import { useQuery } from "@tanstack/react-query";
+
+export default function ProfessorSubjects() {
+  const { user } = useAuth();
+
+  const { data: subjects = [], isLoading } = useQuery({
+    queryKey: ["professor-subjects-page", user?.id],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("subjects")
+        .select("*, modules(id), enrollments(id), courses(name)")
+        .eq("professor_id", user!.id);
+      return (data || []).map((s: any) => ({
+        ...s,
+        moduleCount: s.modules?.length || 0,
+        studentCount: s.enrollments?.length || 0,
+        courseName: s.courses?.name || "Sem curso",
+      }));
+    },
+    enabled: !!user,
+  });
+
+  return (
+    <DashboardLayout role="professor">
+      <PageHeader title="Minhas Disciplinas" subtitle="Gerir disciplinas atribuídas" />
+      {isLoading ? (
+        <p className="text-sm text-muted-foreground">A carregar...</p>
+      ) : subjects.length === 0 ? (
+        <Card><CardContent className="p-8 text-center text-muted-foreground">Nenhuma disciplina atribuída. Um administrador precisa associar disciplinas ao seu perfil.</CardContent></Card>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {subjects.map((s: any) => {
+            const defaultImage = "https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?auto=format&fit=crop&w=900&q=80";
+            const coverImage = (s.cover_image && s.cover_image.trim() !== "") ? s.cover_image : defaultImage;
+            return (
+              <Card key={s.id} className="overflow-hidden hover:shadow-elevated transition-shadow cursor-pointer">
+                <div className="relative h-32 w-full bg-slate-900">
+                  <img src={coverImage} alt={s.name} className="h-full w-full object-cover" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
+                  <Badge className="absolute top-2.5 right-2.5 bg-black/60 backdrop-blur-md text-white text-[10px] border-0">
+                    {s.courseName}
+                  </Badge>
+                  <h4 className="absolute bottom-2.5 left-3 right-3 font-heading font-bold text-base text-white drop-shadow-xs truncate">
+                    {s.name}
+                  </h4>
+                </div>
+                <CardContent className="p-4 space-y-3">
+                  <p className="text-xs text-muted-foreground line-clamp-2">{s.description || "Sem descrição registrada."}</p>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground pt-1 border-t">
+                    <span className="flex items-center gap-1 font-medium"><Users className="h-3.5 w-3.5 text-blue-500" /> {s.studentCount} estudantes</span>
+                    <span className="flex items-center gap-1 font-medium"><FolderOpen className="h-3.5 w-3.5 text-amber-500" /> {s.moduleCount} módulos</span>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+    </DashboardLayout>
+  );
+}
