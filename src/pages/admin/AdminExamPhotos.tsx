@@ -13,6 +13,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
+import { ExamProctoringReportModal } from "@/components/exam/ExamProctoringReportModal";
+import { compareFaces } from "@/lib/faceVerification";
 
 type Photo = {
   id: string;
@@ -32,6 +34,65 @@ export default function AdminExamPhotos() {
   const [onlyAlerts, setOnlyAlerts] = useState(false);
   const [expandedExam, setExpandedExam] = useState<string | null>("__all__");
   const [lightboxPhoto, setLightboxPhoto] = useState<Photo | null>(null);
+  const [selectedReport, setSelectedReport] = useState<{
+    studentId: string;
+    testId: string;
+    studentName: string;
+    testTitle: string;
+  } | null>(null);
+  const [isReanalyzing, setIsReanalyzing] = useState(false);
+
+  const handleReanalyze = async (photo: Photo) => {
+    const refUrl = profiles[photo.student_id]?.reference_photo_url;
+    if (!refUrl) {
+      toast({
+        title: "Foto de Referência Ausente",
+        description: "O estudante ainda não possui foto oficial cadastrada no perfil.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setIsReanalyzing(true);
+    try {
+      const res = await compareFaces(refUrl, photo.photo_url);
+      if (res.score !== null) {
+        await (supabase as any)
+          .from("exam_photos")
+          .update({
+            similarity_score: res.score,
+            match_status: res.status,
+          })
+          .eq("id", photo.id);
+
+        setLightboxPhoto({
+          ...photo,
+          similarity_score: res.score,
+          match_status: res.status,
+        });
+
+        queryClient.invalidateQueries({ queryKey: ["admin-exam-photos"] });
+
+        toast({
+          title: "Análise Facial Concluída",
+          description: `Correspondência: ${res.score}% (${res.label})`,
+        });
+      } else {
+        toast({
+          title: "Aviso de Deteção",
+          description: res.label,
+          variant: "destructive",
+        });
+      }
+    } catch (err: any) {
+      toast({
+        title: "Erro na Análise",
+        description: err.message || "Falha ao comparar imagens.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsReanalyzing(false);
+    }
+  };
 
   // Buscar todas as fotos de exame
   const { data: photos = [], isLoading, refetch, error: photosError } = useQuery({
@@ -334,11 +395,28 @@ export default function AdminExamPhotos() {
                               <span className="text-sm font-medium">{studentName}</span>
                               <Badge variant="outline" className="text-[9px]">{studentPhotos.length} fotos</Badge>
                             </div>
-                            {studentProf?.reference_photo_url && (
-                              <Badge className="bg-blue-50 text-blue-700 border-blue-200 text-[9px] gap-1">
-                                <UserCheck className="h-3 w-3" /> Foto Oficial de Perfil Registada
-                              </Badge>
-                            )}
+                            <div className="flex items-center gap-2">
+                              {studentProf?.reference_photo_url && (
+                                <Badge className="bg-blue-50 text-blue-700 border-blue-200 text-[9px] gap-1">
+                                  <UserCheck className="h-3 w-3" /> Foto Oficial Registada
+                                </Badge>
+                              )}
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-xs gap-1 border-slate-300 hover:bg-slate-100"
+                                onClick={() =>
+                                  setSelectedReport({
+                                    studentId,
+                                    testId,
+                                    studentName,
+                                    testTitle: testInfo?.title || "Avaliação",
+                                  })
+                                }
+                              >
+                                📊 Relatório Análise Humana
+                              </Button>
+                            </div>
                           </div>
 
                           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2">
@@ -391,7 +469,7 @@ export default function AdminExamPhotos() {
                                               : "bg-black/75 text-emerald-300 backdrop-blur-sm"
                                           }`}
                                       >
-                                        🎯 {score}% Match
+                                         {score}% Match
                                       </Badge>
                                     ) : (
                                       <Badge variant="outline" className="text-[8px] bg-black/60 text-slate-300 border-white/20">
@@ -473,8 +551,8 @@ export default function AdminExamPhotos() {
                       }`}
                   >
                     {lightboxPhoto.similarity_score !== null && lightboxPhoto.similarity_score !== undefined
-                      ? `🎯 ${lightboxPhoto.similarity_score}% Correspondência Facial`
-                      : "📷 Sem foto oficial de referência"}
+                      ? ` ${lightboxPhoto.similarity_score}% Correspondência Facial`
+                      : " Sem foto oficial de referência"}
                   </Badge>
                 </div>
                 <p className="text-xs text-muted-foreground mt-0.5">
@@ -483,6 +561,17 @@ export default function AdminExamPhotos() {
                 </p>
               </div>
               <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 text-xs text-blue-600 border-blue-500/30 hover:bg-blue-500/10"
+                  disabled={isReanalyzing}
+                  onClick={() => handleReanalyze(lightboxPhoto)}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isReanalyzing ? "animate-spin" : ""}`} />
+                  {isReanalyzing ? "A analisar..." : "Re-analisar Deteção"}
+                </Button>
+
                 {lightboxPhoto.photo_url && !lightboxPhoto.photo_url.startsWith("data:") && (
                   <Button size="sm" variant="outline" className="gap-1.5 text-xs" asChild>
                     <a href={lightboxPhoto.photo_url} target="_blank" rel="noreferrer" download>
@@ -605,6 +694,18 @@ export default function AdminExamPhotos() {
           )}
         </CardContent>
       </Card>
+
+      {/* Modal de Relatório de Eventos para Análise Humana */}
+      {selectedReport && (
+        <ExamProctoringReportModal
+          open={!!selectedReport}
+          onOpenChange={(open) => !open && setSelectedReport(null)}
+          studentId={selectedReport.studentId}
+          testId={selectedReport.testId}
+          studentName={selectedReport.studentName}
+          testTitle={selectedReport.testTitle}
+        />
+      )}
     </DashboardLayout>
   );
 }

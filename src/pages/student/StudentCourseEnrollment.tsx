@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { BookOpen, CheckCircle2, GraduationCap } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
+import { executeSmartEnrollment, fetchCourseCurriculumData } from "@/lib/curriculumService";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -32,10 +33,26 @@ export default function StudentCourseEnrollment() {
 
   const enrollMutation = useMutation({
     mutationFn: async (courseId: string) => {
+      try {
+        const curriculumData = await fetchCourseCurriculumData(courseId);
+        if (curriculumData.activePlan) {
+          const result = await executeSmartEnrollment({
+            studentId: user!.id,
+            courseId,
+            targetYear: 1,
+          });
+          return result;
+        }
+      } catch (err: any) {
+        if (err?.message && !err.message.includes("schema") && !err.message.includes("does not exist")) {
+          throw err;
+        }
+      }
+
       const { error } = await supabase.from("course_enrollments").insert({ student_id: user!.id, course_id: courseId });
       if (error && !error.message?.includes("duplicate")) throw error;
 
-      // Buscar e inscrever também nas disciplinas do curso
+      // Fallback para cursos sem plano curricular configurado
       const { data: courseSubjects } = await supabase.from("subjects").select("id").eq("course_id", courseId);
       if (courseSubjects?.length) {
         const enrollRecords = courseSubjects.map((s: any) => ({
@@ -44,14 +61,20 @@ export default function StudentCourseEnrollment() {
         }));
         await supabase.from("enrollments").insert(enrollRecords).catch(() => undefined);
       }
+      return null;
     },
-    onSuccess: () => {
+    onSuccess: (smartRes) => {
       queryClient.invalidateQueries({ queryKey: ["my-course-enrollments"] });
       queryClient.invalidateQueries({ queryKey: ["student-subjects"] });
       queryClient.invalidateQueries({ queryKey: ["student-subjects-page"] });
-      toast.success("Inscrição realizada! Foste automaticamente inscrito(a) em todas as disciplinas do curso.");
+      queryClient.invalidateQueries({ queryKey: ["student-academic-overviews"] });
+      toast.success(
+        smartRes
+          ? `Matrícula inteligente concluída no 1.º ano (${smartRes.enrolledCount} disciplina(s) associada(s))!`
+          : "Inscrição realizada! Foste automaticamente inscrito(a) nas disciplinas do curso."
+      );
     },
-    onError: () => toast.error("Erro ao inscrever no curso"),
+    onError: (err: any) => toast.error(err?.message || "Erro ao inscrever no curso"),
   });
 
   return (

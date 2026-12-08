@@ -2,7 +2,7 @@ import {
   LayoutDashboard, BookOpen, Users, GraduationCap, FileText,
   Settings, BarChart3, Shield, Camera, ClipboardList,
   FolderOpen, MessageSquare, Upload, PenTool, Monitor,
-  Download, Play, Award, History, LogOut, ClipboardCheck, UserPlus, CalendarDays
+  Download, Play, Award, History, LogOut, ClipboardCheck, UserPlus, CalendarDays, ShieldCheck, Layers
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -19,12 +19,14 @@ interface AppSidebarProps {
 const adminItems = [
   { title: "Dashboard", url: "/admin", icon: LayoutDashboard },
   { title: "Cursos", url: "/admin/courses", icon: BookOpen },
+  { title: "Motor Curricular", url: "/admin/curriculum", icon: Layers },
   { title: "Disciplinas", url: "/admin/subjects", icon: FolderOpen },
   { title: "Professores", url: "/admin/professors", icon: Users },
   { title: "Estudantes", url: "/admin/students", icon: GraduationCap },
   { title: "Exames", url: "/admin/exams", icon: ClipboardList },
   { title: "Estatísticas", url: "/admin/stats", icon: BarChart3 },
   { title: "Logs de Acesso", url: "/admin/logs", icon: Shield },
+  { title: "Verificação de Identidade", url: "/admin/verificacoes-identidade", icon: ShieldCheck },
   { title: "Fotos de Exames", url: "/admin/exam-photos", icon: Camera },
   { title: "Configurações", url: "/admin/settings", icon: Settings },
 ];
@@ -92,7 +94,7 @@ export function AppSidebar({ role }: AppSidebarProps) {
       <SidebarContent>
         <SidebarGroup>
           <SidebarGroupLabel className="text-sidebar-foreground/50 text-[10px] uppercase tracking-wider">
-            Menu
+            {role === "admin" ? "Administração" : "Menu"}
           </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
@@ -112,6 +114,31 @@ export function AppSidebar({ role }: AppSidebarProps) {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+
+        {role === "admin" && (
+          <SidebarGroup>
+            <SidebarGroupLabel className="text-sidebar-foreground/50 text-[10px] uppercase tracking-wider">
+              Gestão Docente
+            </SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {professorItems.map((item) => {
+                  const isActive = location.pathname === item.url;
+                  return (
+                    <SidebarMenuItem key={`admin-prof-${item.url}`}>
+                      <SidebarMenuButton asChild isActive={isActive}>
+                        <NavLink to={item.url} end activeClassName="bg-sidebar-accent text-sidebar-primary">
+                          <item.icon className="h-4 w-4" />
+                          {!collapsed && <span>{item.title}</span>}
+                        </NavLink>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
       </SidebarContent>
       <SidebarFooter className="p-3">
         <SidebarMenu>

@@ -43,6 +43,7 @@ const staticNavPages = [
 
   { title: "Painel de Administração", category: "Página" as const, url: "/admin", role: "admin", icon: Compass },
   { title: "Gestão de Cursos", category: "Página" as const, url: "/admin/courses", role: "admin", icon: BookOpen },
+  { title: "Motor Curricular & Progressão", category: "Página" as const, url: "/admin/curriculum", role: "admin", icon: Compass },
   { title: "Gestão de Disciplinas", category: "Página" as const, url: "/admin/subjects", role: "admin", icon: FolderOpen },
   { title: "Gestão de Professores", category: "Página" as const, url: "/admin/professors", role: "admin", icon: Compass },
   { title: "Gestão de Estudantes", category: "Página" as const, url: "/admin/students", role: "admin", icon: Compass },
@@ -82,7 +83,10 @@ export function GlobalSearch({ role }: GlobalSearchProps) {
 
     // 1. Filtrar páginas estáticas de navegação
     staticNavPages
-      .filter((p) => p.role === role && p.title.toLowerCase().includes(q))
+      .filter((p) => {
+        const roleMatch = role === "admin" ? (p.role === "admin" || p.role === "professor") : p.role === role;
+        return roleMatch && p.title.toLowerCase().includes(q);
+      })
       .forEach((p) => {
         matches.push({
           id: p.url,

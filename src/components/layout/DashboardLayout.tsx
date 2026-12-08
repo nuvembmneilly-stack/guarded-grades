@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/contexts/AuthContext";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { GlobalSearch } from "@/components/search/GlobalSearch";
+import { ThemeSwitcher } from "@/components/theme/ThemeSwitcher";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -14,22 +15,25 @@ interface DashboardLayoutProps {
 }
 
 export function DashboardLayout({ children, role, userName }: DashboardLayoutProps) {
-  const { profile } = useAuth();
+  const { profile, roles } = useAuth();
+  const isAdminUser = roles.includes("admin");
+  const effectiveRole = isAdminUser && role === "professor" ? "admin" : role;
   const displayName = userName || profile?.full_name || "Utilizador";
   const initials = displayName.split(" ").map(n => n[0]).join("").slice(0, 2).toUpperCase();
-  const roleLabel = role === "admin" ? "Administrador" : role === "professor" ? "Professor" : "Estudante";
+  const roleLabel = effectiveRole === "admin" ? "Administrador" : effectiveRole === "professor" ? "Professor" : "Estudante";
 
   return (
     <SidebarProvider>
       <div className="min-h-screen flex w-full">
-        <AppSidebar role={role} />
+        <AppSidebar role={effectiveRole} />
         <div className="flex-1 flex flex-col min-w-0">
           <header className="h-16 flex items-center justify-between border-b bg-card px-4 gap-4">
             <div className="flex items-center gap-3">
               <SidebarTrigger className="text-muted-foreground hover:text-foreground" />
-              <GlobalSearch role={role} />
+              <GlobalSearch role={effectiveRole} />
             </div>
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3">
+              <ThemeSwitcher variant="header" />
               <NotificationBell />
               <div className="flex items-center gap-3">
                 <div className="hidden sm:block text-right">

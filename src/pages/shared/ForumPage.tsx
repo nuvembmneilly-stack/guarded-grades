@@ -15,7 +15,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 
 export default function ForumPage({ role }: { role: "professor" | "student" }) {
-  const { user } = useAuth();
+  const { user, roles } = useAuth();
+  const isAdmin = roles.includes("admin");
   const { toast } = useToast();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -26,9 +27,12 @@ export default function ForumPage({ role }: { role: "professor" | "student" }) {
   const [replyContent, setReplyContent] = useState("");
 
   const { data: subjects = [] } = useQuery({
-    queryKey: ["forum-subjects", user?.id, role],
+    queryKey: ["forum-subjects", user?.id, role, isAdmin],
     queryFn: async () => {
-      if (role === "professor") {
+      if (isAdmin) {
+        const { data } = await (supabase as any).from("subjects").select("id, name").order("name");
+        return data || [];
+      } else if (role === "professor") {
         const { data } = await (supabase as any).from("subjects").select("id, name").eq("professor_id", user!.id);
         return data || [];
       } else {

@@ -5,8 +5,12 @@
 @tailwind utilities;
 
 @layer base {
-  :root {
-    --background: 220 20% 97%;
+  /* =========================================================
+     TEMA AZUL E BRANCO (Padrão Institucional Corporativo)
+     ========================================================= */
+  :root,
+  [data-theme="blue"] {
+    --background: 214 38% 98%;
     --foreground: 222 47% 11%;
 
     --card: 0 0% 100%;
@@ -15,84 +19,187 @@
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
 
-    --primary: 217 71% 25%;
-    --primary-foreground: 210 40% 98%;
+    --primary: 217 78% 42%;
+    --primary-foreground: 0 0% 100%;
 
-    --secondary: 175 60% 40%;
+    --secondary: 204 82% 44%;
     --secondary-foreground: 0 0% 100%;
 
-    --muted: 220 14% 92%;
-    --muted-foreground: 220 10% 46%;
+    --muted: 214 32% 93%;
+    --muted-foreground: 218 16% 42%;
 
-    --accent: 37 95% 55%;
-    --accent-foreground: 222 47% 11%;
+    --accent: 214 78% 94%;
+    --accent-foreground: 217 78% 30%;
 
     --destructive: 0 72% 51%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 220 13% 88%;
-    --input: 220 13% 88%;
-    --ring: 217 71% 25%;
+    --border: 214 26% 87%;
+    --input: 214 26% 87%;
+    --ring: 217 78% 42%;
 
     --radius: 0.75rem;
 
-    --sidebar-background: 217 71% 18%;
-    --sidebar-foreground: 210 40% 90%;
-    --sidebar-primary: 175 60% 50%;
+    --sidebar-background: 218 68% 18%;
+    --sidebar-foreground: 213 40% 92%;
+    --sidebar-primary: 204 92% 62%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 217 50% 25%;
-    --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 217 50% 28%;
-    --sidebar-ring: 175 60% 50%;
+    --sidebar-accent: 217 55% 27%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 217 48% 26%;
+    --sidebar-ring: 204 92% 62%;
 
-    /* Custom tokens */
-    --success: 152 60% 42%;
+    /* Semantic & Chart Tokens */
+    --success: 152 60% 40%;
     --success-foreground: 0 0% 100%;
-    --warning: 37 95% 55%;
+    --warning: 37 92% 50%;
     --warning-foreground: 222 47% 11%;
-    --info: 205 80% 50%;
+    --info: 205 84% 48%;
     --info-foreground: 0 0% 100%;
 
-    --gradient-primary: linear-gradient(135deg, hsl(217 71% 25%), hsl(217 71% 35%));
-    --gradient-accent: linear-gradient(135deg, hsl(175 60% 40%), hsl(175 60% 50%));
-    --gradient-hero: linear-gradient(135deg, hsl(217 71% 15%), hsl(217 71% 25%), hsl(175 60% 35%));
-    
-    --shadow-card: 0 1px 3px 0 hsl(220 20% 10% / 0.06), 0 1px 2px -1px hsl(220 20% 10% / 0.06);
-    --shadow-elevated: 0 10px 25px -5px hsl(220 20% 10% / 0.1), 0 8px 10px -6px hsl(220 20% 10% / 0.08);
-    --shadow-glow: 0 0 20px hsl(175 60% 40% / 0.15);
+    --chart-1: 217 78% 42%;
+    --chart-2: 204 82% 44%;
+    --chart-3: 175 60% 40%;
+    --chart-4: 235 65% 55%;
+    --chart-5: 37 92% 52%;
+
+    --gradient-primary: linear-gradient(135deg, hsl(217 78% 36%), hsl(217 78% 48%));
+    --gradient-accent: linear-gradient(135deg, hsl(204 82% 40%), hsl(217 78% 50%));
+    --gradient-hero: linear-gradient(135deg, hsl(218 72% 16%), hsl(217 78% 32%), hsl(204 82% 42%));
+
+    --shadow-card: 0 1px 3px 0 hsl(217 40% 15% / 0.06), 0 1px 2px -1px hsl(217 40% 15% / 0.05);
+    --shadow-elevated: 0 10px 25px -5px hsl(217 45% 20% / 0.10), 0 8px 10px -6px hsl(217 45% 20% / 0.06);
+    --shadow-glow: 0 0 22px hsl(217 78% 48% / 0.16);
 
     --font-heading: 'Space Grotesk', sans-serif;
     --font-body: 'Inter', sans-serif;
   }
 
-  .dark {
-    --background: 222 47% 6%;
-    --foreground: 210 40% 95%;
-    --card: 222 40% 10%;
-    --card-foreground: 210 40% 95%;
-    --popover: 222 40% 10%;
-    --popover-foreground: 210 40% 95%;
-    --primary: 175 60% 50%;
-    --primary-foreground: 222 47% 11%;
-    --secondary: 217 40% 30%;
-    --secondary-foreground: 210 40% 95%;
-    --muted: 222 30% 15%;
-    --muted-foreground: 220 10% 55%;
-    --accent: 37 95% 55%;
-    --accent-foreground: 222 47% 11%;
-    --destructive: 0 62% 30%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 222 30% 18%;
-    --input: 222 30% 18%;
-    --ring: 175 60% 50%;
-    --sidebar-background: 222 47% 6%;
-    --sidebar-foreground: 210 40% 90%;
-    --sidebar-primary: 175 60% 50%;
+  /* =========================================================
+     TEMA VERMELHO E BRANCO (Identidade em Vermelho & Branco)
+     ========================================================= */
+  [data-theme="red"] {
+    --background: 0 28% 98%;
+    --foreground: 0 28% 12%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 0 28% 12%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 28% 12%;
+
+    --primary: 0 74% 46%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 350 70% 52%;
+    --secondary-foreground: 0 0% 100%;
+
+    --muted: 0 36% 94%;
+    --muted-foreground: 0 14% 42%;
+
+    --accent: 0 75% 94%;
+    --accent-foreground: 0 74% 30%;
+
+    --destructive: 0 80% 42%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 0 24% 88%;
+    --input: 0 24% 88%;
+    --ring: 0 74% 46%;
+
+    --sidebar-background: 0 60% 20%;
+    --sidebar-foreground: 0 30% 94%;
+    --sidebar-primary: 0 88% 72%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 222 40% 12%;
-    --sidebar-accent-foreground: 210 40% 95%;
-    --sidebar-border: 222 30% 15%;
-    --sidebar-ring: 175 60% 50%;
+    --sidebar-accent: 0 54% 29%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 0 46% 28%;
+    --sidebar-ring: 0 88% 72%;
+
+    --success: 152 58% 38%;
+    --success-foreground: 0 0% 100%;
+    --warning: 37 92% 48%;
+    --warning-foreground: 222 47% 11%;
+    --info: 350 72% 52%;
+    --info-foreground: 0 0% 100%;
+
+    --chart-1: 0 74% 46%;
+    --chart-2: 350 70% 54%;
+    --chart-3: 14 78% 52%;
+    --chart-4: 335 62% 46%;
+    --chart-5: 152 58% 40%;
+
+    --gradient-primary: linear-gradient(135deg, hsl(0 74% 40%), hsl(0 74% 50%));
+    --gradient-accent: linear-gradient(135deg, hsl(350 72% 46%), hsl(6 78% 52%));
+    --gradient-hero: linear-gradient(135deg, hsl(0 64% 22%), hsl(0 74% 38%), hsl(350 72% 48%));
+
+    --shadow-card: 0 1px 3px 0 hsl(0 30% 20% / 0.06), 0 1px 2px -1px hsl(0 30% 20% / 0.05);
+    --shadow-elevated: 0 10px 25px -5px hsl(0 45% 25% / 0.11), 0 8px 10px -6px hsl(0 45% 25% / 0.06);
+    --shadow-glow: 0 0 22px hsl(0 74% 50% / 0.18);
+  }
+
+  /* =========================================================
+     TEMA ESCURO (Dark Mode Confortável e Alto Contraste)
+     ========================================================= */
+  [data-theme="dark"],
+  .dark {
+    --background: 222 28% 7%;
+    --foreground: 210 38% 95%;
+
+    --card: 222 24% 11%;
+    --card-foreground: 210 38% 95%;
+
+    --popover: 222 24% 12%;
+    --popover-foreground: 210 38% 95%;
+
+    --primary: 210 92% 58%;
+    --primary-foreground: 222 42% 8%;
+
+    --secondary: 195 78% 48%;
+    --secondary-foreground: 222 42% 8%;
+
+    --muted: 222 20% 16%;
+    --muted-foreground: 215 16% 68%;
+
+    --accent: 222 22% 19%;
+    --accent-foreground: 210 38% 95%;
+
+    --destructive: 0 72% 54%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 222 20% 20%;
+    --input: 222 20% 22%;
+    --ring: 210 92% 58%;
+
+    --sidebar-background: 222 30% 9%;
+    --sidebar-foreground: 210 30% 90%;
+    --sidebar-primary: 210 92% 62%;
+    --sidebar-primary-foreground: 222 42% 8%;
+    --sidebar-accent: 222 22% 16%;
+    --sidebar-accent-foreground: 210 38% 96%;
+    --sidebar-border: 222 20% 18%;
+    --sidebar-ring: 210 92% 62%;
+
+    --success: 152 62% 48%;
+    --success-foreground: 222 42% 8%;
+    --warning: 38 92% 56%;
+    --warning-foreground: 222 42% 8%;
+    --info: 205 88% 58%;
+    --info-foreground: 222 42% 8%;
+
+    --chart-1: 210 92% 58%;
+    --chart-2: 190 82% 50%;
+    --chart-3: 245 78% 68%;
+    --chart-4: 152 62% 50%;
+    --chart-5: 38 92% 58%;
+
+    --gradient-primary: linear-gradient(135deg, hsl(212 84% 46%), hsl(205 90% 56%));
+    --gradient-accent: linear-gradient(135deg, hsl(195 80% 42%), hsl(210 88% 54%));
+    --gradient-hero: linear-gradient(135deg, hsl(222 30% 10%), hsl(218 46% 18%), hsl(205 64% 28%));
+
+    --shadow-card: 0 1px 3px 0 hsl(0 0% 0% / 0.35), 0 1px 2px -1px hsl(0 0% 0% / 0.25);
+    --shadow-elevated: 0 12px 28px -6px hsl(0 0% 0% / 0.45), 0 8px 12px -6px hsl(0 0% 0% / 0.3);
+    --shadow-glow: 0 0 24px hsl(210 92% 58% / 0.2);
   }
 }
 
@@ -102,13 +209,105 @@
   }
 
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
     font-family: var(--font-body);
   }
 
   h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-heading);
   }
+}
+
+/* Transição suave ao trocar de tema */
+html.theme-transition *,
+html.theme-transition *::before,
+html.theme-transition *::after {
+  transition-property: background-color, border-color, color, fill, stroke, box-shadow !important;
+  transition-duration: 240ms !important;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+/* Adaptação de legibilidade em modo escuro para superfícies utilitárias herdadas */
+.dark .bg-white,
+.dark .bg-white\/95,
+.dark .bg-white\/90,
+.dark .bg-white\/80,
+.dark .bg-white\/70 {
+  background-color: hsl(var(--card)) !important;
+  color: hsl(var(--card-foreground));
+}
+
+.dark .bg-slate-50,
+.dark .bg-slate-50\/80,
+.dark .bg-slate-100 {
+  background-color: hsl(var(--muted)) !important;
+}
+
+.dark .text-slate-900,
+.dark .text-slate-800 {
+  color: hsl(var(--foreground)) !important;
+}
+
+.dark .text-slate-700,
+.dark .text-slate-600 {
+  color: hsl(var(--muted-foreground)) !important;
+}
+
+.dark .border-slate-200,
+.dark .border-slate-200\/80,
+.dark .border-slate-300 {
+  border-color: hsl(var(--border)) !important;
+}
+
+.dark .bg-emerald-50 {
+  background-color: hsl(152 45% 14%) !important;
+  border-color: hsl(152 45% 24%) !important;
+  color: hsl(152 65% 85%) !important;
+}
+
+.dark .bg-blue-50,
+.dark .bg-blue-50\/80 {
+  background-color: hsl(215 48% 15%) !important;
+  border-color: hsl(215 48% 26%) !important;
+  color: hsl(212 75% 86%) !important;
+}
+
+.dark .bg-amber-50,
+.dark .bg-amber-50\/50 {
+  background-color: hsl(37 52% 15%) !important;
+  border-color: hsl(37 52% 28%) !important;
+  color: hsl(38 85% 84%) !important;
+}
+
+.dark .bg-rose-50,
+.dark .bg-red-50 {
+  background-color: hsl(0 45% 15%) !important;
+  border-color: hsl(0 45% 28%) !important;
+  color: hsl(0 75% 86%) !important;
+}
+
+.dark .text-blue-950,
+.dark .text-blue-900,
+.dark .text-blue-800,
+.dark .text-blue-700,
+.dark .text-emerald-950,
+.dark .text-emerald-800,
+.dark .text-emerald-700,
+.dark .text-amber-900,
+.dark .text-amber-800,
+.dark .text-amber-700,
+.dark .text-rose-950,
+.dark .text-rose-900,
+.dark .text-rose-800,
+.dark .text-rose-700 {
+  color: inherit !important;
+}
+
+/* No tema vermelho, suavizar fundos azuis herdados quando apropriado */
+[data-theme="red"] .bg-blue-50,
+[data-theme="red"] .bg-blue-50\/80 {
+  background-color: hsl(var(--accent)) !important;
+  border-color: hsl(var(--border)) !important;
 }
 
 @layer utilities {

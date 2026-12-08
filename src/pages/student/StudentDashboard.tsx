@@ -1,8 +1,10 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { StatsCard, PageHeader } from "@/components/dashboard/StatsCard";
-import { BookOpen, Award, ClipboardList, CheckCircle2, Clock, Calendar, Search, Sparkles, ArrowRight } from "lucide-react";
+import { BookOpen, Award, ClipboardList, CheckCircle2, Clock, Calendar, Search, Sparkles, ArrowRight, GraduationCap, AlertTriangle, TrendingUp } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { motion } from "framer-motion";
@@ -12,6 +14,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { getUpcomingTimelineItems, sortSubjectsByLastAccess } from "@/lib/studentDashboard";
+import { fetchStudentAcademicOverviews } from "@/lib/curriculumService";
 import { ReferencePhotoUpload } from "@/components/auth/ReferencePhotoUpload";
 import { useMemo, useState } from "react";
 
@@ -141,7 +144,17 @@ export default function StudentDashboard() {
     enabled: enrolledSubjects.length > 0,
   });
 
-  const avgScore = results.length > 0
+  const { data: academicOverviews = [] } = useQuery({
+    queryKey: ["student-academic-overviews", user?.id],
+    queryFn: () => fetchStudentAcademicOverviews(user!.id),
+    enabled: !!user,
+  });
+
+  const primaryAcademic = academicOverviews[0] || null;
+
+  const avgScore = primaryAcademic?.generalAverage !== null && primaryAcademic?.generalAverage !== undefined
+    ? primaryAcademic.generalAverage.toFixed(1)
+    : results.length > 0
     ? (results.reduce((a: number, r: any) => a + (r.score || 0), 0) / results.length).toFixed(1)
     : "—";
 
@@ -186,12 +199,106 @@ export default function StudentDashboard() {
         <StatsCard title="Próximos" value={String(upcomingTests.length)} icon={Clock} />
       </div>
 
+      {primaryAcademic && (
+        <Card className="mb-6 border-primary/25 shadow-card bg-card overflow-hidden">
+          <div className="gradient-hero px-6 py-4 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center">
+                <GraduationCap className="h-5 w-5 text-white" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-heading font-bold text-base text-white">
+                    {primaryAcademic.courseName}
+                  </h3>
+                  <Badge className="bg-white/20 text-white border border-white/25 text-[10px]">
+                    {primaryAcademic.currentYear}.º / {primaryAcademic.totalYears}.º Ano Curricular
+                  </Badge>
+                </div>
+                <p className="text-xs text-white/80">
+                  Painel Inteligente de Progressão · Matrícula:{" "}
+                  <strong className="uppercase">{primaryAcademic.matriculationStatus}</strong>
+                </p>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="gap-1.5 text-xs shrink-0"
+              onClick={() => navigate("/student/history")}
+            >
+              <TrendingUp className="h-3.5 w-3.5" /> Histórico & Repetições
+            </Button>
+          </div>
+
+          <CardContent className="p-5 space-y-5">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              <div className="p-3 rounded-xl border border-border bg-muted/30 text-center">
+                <p className="text-[11px] text-muted-foreground">Do Ano Atual</p>
+                <p className="text-xl font-heading font-bold text-foreground">
+                  {primaryAcademic.currentYearSubjects.length}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl border border-border bg-emerald-500/10 text-center">
+                <p className="text-[11px] text-emerald-700 dark:text-emerald-300">Concluídas</p>
+                <p className="text-xl font-heading font-bold text-emerald-700 dark:text-emerald-300">
+                  {primaryAcademic.completedSubjectsCount}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl border border-border bg-primary/10 text-center">
+                <p className="text-[11px] text-primary">Pendentes</p>
+                <p className="text-xl font-heading font-bold text-primary">
+                  {primaryAcademic.pendingSubjects.length}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl border border-border bg-amber-500/10 text-center">
+                <p className="text-[11px] text-amber-700 dark:text-amber-300">Em Atraso</p>
+                <p className="text-xl font-heading font-bold text-amber-700 dark:text-amber-300">
+                  {primaryAcademic.carryoverSubjects.length}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl border border-border bg-muted/30 text-center col-span-2 sm:col-span-1">
+                <p className="text-[11px] text-muted-foreground">Conclusão</p>
+                <p className="text-xl font-heading font-bold text-foreground">
+                  {primaryAcademic.courseCompletionPercentage}%
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-muted-foreground font-medium">
+                  Progresso Curricular ({primaryAcademic.completedCredits} / {primaryAcademic.totalCurriculumCredits} créditos)
+                </span>
+                <span className="font-bold text-primary">{primaryAcademic.courseCompletionPercentage}%</span>
+              </div>
+              <Progress value={primaryAcademic.courseCompletionPercentage} className="h-2.5" />
+            </div>
+
+            {primaryAcademic.carryoverSubjects.length > 0 && (
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-foreground">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>
+                    Tens <strong>{primaryAcademic.carryoverSubjects.length}</strong> disciplina(s) em atraso (
+                    {primaryAcademic.carryoverSubjects.map((c) => c.subjectName).join(", ")}).
+                  </span>
+                </div>
+                <Button size="sm" variant="outline" className="h-7 text-xs shrink-0" onClick={() => navigate("/student/history")}>
+                  Gerir Repetições
+                </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className="lg:col-span-2 space-y-4">
-          <Card className="border-0 shadow-sm bg-gradient-to-br from-rose-50 via-white to-amber-50">
+          <Card className="border shadow-card bg-card">
             <CardHeader>
               <CardTitle className="font-heading flex items-center gap-2 text-lg">
-                <Sparkles className="h-5 w-5 text-rose-500" /> Cronograma
+                <Sparkles className="h-5 w-5 text-primary" /> Cronograma
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -215,7 +322,7 @@ export default function StudentDashboard() {
               <div className="space-y-2">
                 {timelineItems.length === 0 && <p className="text-sm text-muted-foreground">Sem atividades para os próximos 7 dias.</p>}
                 {timelineItems.map((item: any) => (
-                  <div key={item.id} className="flex items-center justify-between rounded-lg border bg-white/80 p-3">
+                  <div key={item.id} className="flex items-center justify-between rounded-lg border bg-muted/40 p-3">
                     <div>
                       <p className="text-sm font-semibold">{item.title}</p>
                       <p className="text-xs text-muted-foreground">{item.subjectName} · {item.kind}</p>
@@ -256,11 +363,11 @@ export default function StudentDashboard() {
                     </div>
                     <div className="space-y-1">
                       <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span>Progresso</span>
-                        <span>72%</span>
+                        <span>Módulos / Acesso</span>
+                        <span>{s.moduleCount > 0 ? "Ativo" : "Disponível"}</span>
                       </div>
-                      <div className="h-2 rounded-full bg-rose-100">
-                        <div className="h-2 w-[72%] rounded-full bg-rose-500" />
+                      <div className="h-2 rounded-full bg-primary/15">
+                        <div className="h-2 w-full rounded-full bg-primary/70" />
                       </div>
                     </div>
                   </div>
@@ -278,8 +385,8 @@ export default function StudentDashboard() {
                     <XAxis dataKey="name" tick={{ fontSize: 10 }} />
                     <YAxis tick={{ fontSize: 11 }} />
                     <Tooltip />
-                    <Bar dataKey="nota" fill="hsl(350, 80%, 60%)" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="max" fill="hsl(220, 14%, 92%)" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="nota" fill="hsl(var(--primary))" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="max" fill="hsl(var(--muted))" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </CardContent>

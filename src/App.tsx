@@ -4,6 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
+import { ThemeProvider } from "@/contexts/ThemeContext";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 
 // Auth pages
@@ -11,6 +12,7 @@ import LoginPage from "./pages/auth/LoginPage";
 import RegisterPage from "./pages/auth/RegisterPage";
 import ForgotPasswordPage from "./pages/auth/ForgotPasswordPage";
 import ResetPasswordPage from "./pages/auth/ResetPasswordPage";
+import CoursesPage from "./pages/public/CoursesPage";
 
 // Admin pages
 import AdminDashboard from "./pages/admin/AdminDashboard";
@@ -22,7 +24,9 @@ import AdminExams from "./pages/admin/AdminExams";
 import AdminStats from "./pages/admin/AdminStats";
 import AdminLogs from "./pages/admin/AdminLogs";
 import AdminExamPhotos from "./pages/admin/AdminExamPhotos";
+import AdminIdentityVerifications from "./pages/admin/AdminIdentityVerifications";
 import AdminSettings from "./pages/admin/AdminSettings";
+import AdminCurriculumEngine from "./pages/admin/AdminCurriculumEngine";
 
 // Professor pages
 import ProfessorDashboard from "./pages/professor/ProfessorDashboard";
@@ -50,42 +54,49 @@ import StudentSelfAssessments from "./pages/student/StudentSelfAssessments";
 import StudentCalendar from "./pages/student/StudentCalendar";
 import ExamSession from "./pages/student/ExamSession";
 
+import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
 
 function RoleRedirect() {
-  const { roles, loading } = useAuth();
+  const { user, roles, loading } = useAuth();
   if (loading) return <div className="min-h-screen flex items-center justify-center bg-background"><div className="h-10 w-10 rounded-lg gradient-accent animate-pulse" /></div>;
+  if (!user) return <Index />;
   if (roles.includes("admin")) return <Navigate to="/admin" replace />;
   if (roles.includes("professor")) return <Navigate to="/professor" replace />;
   if (roles.includes("student")) return <Navigate to="/student" replace />;
-  return <Navigate to="/login" replace />;
+  return <Index />;
 }
 
 const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
-      <Toaster />
-      <Sonner />
-      <BrowserRouter>
+  <ThemeProvider>
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <Toaster />
+        <Sonner />
+        <BrowserRouter>
         <AuthProvider>
           <Routes>
             <Route path="/" element={<RoleRedirect />} />
+            <Route path="/home" element={<Index />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/courses" element={<CoursesPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             {/* Admin routes */}
             <Route path="/admin" element={<ProtectedRoute requiredRole="admin"><AdminDashboard /></ProtectedRoute>} />
             <Route path="/admin/courses" element={<ProtectedRoute requiredRole="admin"><AdminCourses /></ProtectedRoute>} />
+            <Route path="/admin/curriculum" element={<ProtectedRoute requiredRole="admin"><AdminCurriculumEngine /></ProtectedRoute>} />
             <Route path="/admin/subjects" element={<ProtectedRoute requiredRole="admin"><AdminSubjects /></ProtectedRoute>} />
             <Route path="/admin/professors" element={<ProtectedRoute requiredRole="admin"><AdminProfessors /></ProtectedRoute>} />
             <Route path="/admin/students" element={<ProtectedRoute requiredRole="admin"><AdminStudents /></ProtectedRoute>} />
             <Route path="/admin/exams" element={<ProtectedRoute requiredRole="admin"><AdminExams /></ProtectedRoute>} />
             <Route path="/admin/stats" element={<ProtectedRoute requiredRole="admin"><AdminStats /></ProtectedRoute>} />
             <Route path="/admin/logs" element={<ProtectedRoute requiredRole="admin"><AdminLogs /></ProtectedRoute>} />
+            <Route path="/admin/verificacoes-identidade" element={<ProtectedRoute requiredRole="admin"><AdminIdentityVerifications /></ProtectedRoute>} />
             <Route path="/admin/exam-photos" element={<ProtectedRoute requiredRole="admin"><AdminExamPhotos /></ProtectedRoute>} />
             <Route path="/admin/settings" element={<ProtectedRoute requiredRole="admin"><AdminSettings /></ProtectedRoute>} />
 
@@ -123,6 +134,7 @@ const App = () => (
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>
+  </ThemeProvider>
 );
 
 export default App;

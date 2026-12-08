@@ -170,8 +170,11 @@ export default function StudentSubjects() {
         <p className="text-sm text-muted-foreground">A carregar...</p>
       ) : subjects.length === 0 ? (
         <Card>
-          <CardContent className="p-8 text-center text-muted-foreground">
-            Nenhuma disciplina encontrada. Inscreve-te num curso para ter acesso às disciplinas.
+          <CardContent className="p-8 text-center text-muted-foreground space-y-4">
+            <p>Nenhuma disciplina encontrada. Inscreve-te num curso para ter acesso às disciplinas.</p>
+            <Button onClick={() => navigate("/student/enroll")} variant="secondary">
+              Ir para Inscrição em Cursos
+            </Button>
           </CardContent>
         </Card>
       ) : (

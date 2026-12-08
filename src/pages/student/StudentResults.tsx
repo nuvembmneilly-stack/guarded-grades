@@ -260,19 +260,19 @@ export default function StudentResults() {
         <Card>
           <CardContent className="p-4 text-center">
             <p className="text-2xl font-bold text-green-600">{totalAprovado}</p>
-            <p className="text-xs text-muted-foreground">✅ Aprovado</p>
+            <p className="text-xs text-muted-foreground"> Aprovado</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4 text-center">
             <p className="text-2xl font-bold text-red-600">{totalReprovado}</p>
-            <p className="text-xs text-muted-foreground">❌ Reprovado</p>
+            <p className="text-xs text-muted-foreground"> Reprovado</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4 text-center">
             <p className="text-2xl font-bold text-yellow-600">{totalPendente}</p>
-            <p className="text-xs text-muted-foreground">⏳ Pendente</p>
+            <p className="text-xs text-muted-foreground"> Pendente</p>
           </CardContent>
         </Card>
       </div>
@@ -403,11 +403,11 @@ export default function StudentResults() {
                                 </Badge>
                               ) : a.score >= 10 ? (
                                 <Badge className="bg-green-100 text-green-700 border-0 text-[10px]">
-                                  ✅ Positivo
+                                  Positivo
                                 </Badge>
                               ) : (
                                 <Badge className="bg-red-100 text-red-700 border-0 text-[10px]">
-                                  ❌ Negativo
+                                   Negativo
                                 </Badge>
                               )
                             ) : (
@@ -415,7 +415,7 @@ export default function StudentResults() {
                                 variant="outline"
                                 className="text-[10px] text-muted-foreground"
                               >
-                                ⏳ Pendente
+                                 Pendente
                               </Badge>
                             )}
                           </td>

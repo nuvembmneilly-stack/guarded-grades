@@ -13,7 +13,9 @@ import { AlertTriangle, Clock, Shield, Send, Camera, CameraOff, User, Eye, Uploa
 import { useToast } from "@/hooks/use-toast";
 import { getTabSwitchAction } from "@/lib/examAntiCheat";
 import { shouldCaptureExamPhoto } from "@/lib/examPhotoSchedule";
-import { compareFaces } from "@/lib/faceVerification";
+import { compareFaces, detectFaceCountAndGeometry } from "@/lib/faceVerification";
+import { logProctoringEvent } from "@/lib/proctoringEvents";
+import { getPlatformSettings } from "@/lib/platformSettings";
 
 export default function ExamSession() {
   const { testId, id } = useParams<{ testId: string; id: string }>();
@@ -46,8 +48,9 @@ export default function ExamSession() {
   const [submittingDocument, setSubmittingDocument] = useState(false);
   const [submissionMessage, setSubmissionMessage] = useState("");
   const [submissionUrl, setSubmissionUrl] = useState<string | null>(null);
-  const [maxTabSwitches, setMaxTabSwitches] = useState(3);
-  const [photoIntervalSeconds, setPhotoIntervalSeconds] = useState(30);
+  const globalSettings = getPlatformSettings();
+  const [maxTabSwitches, setMaxTabSwitches] = useState(globalSettings.maxTabSwitches || 3);
+  const [photoIntervalSeconds, setPhotoIntervalSeconds] = useState(globalSettings.photoIntervalSeconds || 30);
   const [photoCount, setPhotoCount] = useState(0);
   const [photoStatus, setPhotoStatus] = useState<"idle" | "capturing" | "saved">("idle");
   const [motionLevel, setMotionLevel] = useState<number>(0);
@@ -84,14 +87,18 @@ export default function ExamSession() {
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 480 } }
+          video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }
         });
       } catch (err: any) {
-        console.warn("Falha nas restrições ideais da câmera, a tentar restrição genérica:", err);
+        console.warn("Falha nas restrições ideais da câmera, a tentar restrição de câmera frontal genérica:", err);
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ video: true });
-        } catch (basicErr: any) {
-          throw basicErr;
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+        } catch {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true });
+          } catch (basicErr: any) {
+            throw basicErr;
+          }
         }
       }
 
@@ -320,6 +327,14 @@ export default function ExamSession() {
       setFaceMatchStatus(faceComparison.status);
       setFaceMatchLabel(faceComparison.label);
 
+      // Verificação de contagem de rostos no fotograma (Rosto Desaparecido vs Vários Rostos)
+      const faceSummary = detectFaceCountAndGeometry(canvas);
+      if (faceSummary.status === "no_face") {
+        await logProctoringEvent(user.id, examId, "rosto_desaparecido", faceSummary.label, photoUrl);
+      } else if (faceSummary.status === "multiple_faces") {
+        await logProctoringEvent(user.id, examId, "varios_rostos", faceSummary.label, photoUrl);
+      }
+
       if (photoUrl) {
         const insertPayload: Record<string, any> = {
           student_id: user.id,
@@ -408,9 +423,9 @@ export default function ExamSession() {
     load();
   }, [examId]);
 
-  // Anti-cheat: detectar saída de aba e capturar foto de aviso
+  // Anti-cheat: detectar saída de aba, abandono de página e modo de exame
   useEffect(() => {
-    if (step !== "exam") return;
+    if (step !== "exam" || !user?.id || !examId) return;
 
     const registerTabSwitch = () => {
       const action = getTabSwitchAction(tabSwitchesRef.current, maxTabSwitches);
@@ -421,6 +436,29 @@ export default function ExamSession() {
 
       capturePhoto(`saída de aba (${action.nextCount}/${maxTabSwitches})`, true);
 
+      // Registo de evento de proctoring: Mudança de Separador e Saída do Modo de Exame
+      logProctoringEvent(
+        user.id,
+        examId,
+        "mudanca_separador",
+        `Mudança de separador/janela detetada (${action.nextCount}/${maxTabSwitches})`
+      );
+      logProctoringEvent(
+        user.id,
+        examId,
+        "saida_modo_exame",
+        "Ecrã de exame perdeu o foco ou o modo de ecrã inteiro foi alterado"
+      );
+
+      // Sincronizar em tempo real com exam_results para o monitor do professor ver imediatamente
+      (supabase as any).from("exam_results").upsert({
+        student_id: user.id,
+        test_id: examId,
+        tab_switches: action.nextCount,
+        status: action.shouldTerminate ? "terminated" : "in_progress",
+        finished_at: action.shouldTerminate ? new Date().toISOString() : undefined,
+      }, { onConflict: "student_id,test_id" }).catch(() => undefined);
+
       if (action.shouldTerminate) {
         setTerminated(true);
         stopWebcam();
@@ -429,13 +467,11 @@ export default function ExamSession() {
         toast({ title: `⚠️ ${action.message}`, description: "Saída da aba detectada!", variant: "destructive" });
       }
 
-      if (user?.id && examId) {
-        (supabase as any).from("activity_logs").insert({
-          user_id: user.id,
-          action: "tab_switch",
-          details: { test_id: examId, count: action.nextCount, max_tab_switches: maxTabSwitches },
-        }).catch(() => undefined);
-      }
+      (supabase as any).from("activity_logs").insert({
+        user_id: user.id,
+        action: "tab_switch",
+        details: { test_id: examId, count: action.nextCount, max_tab_switches: maxTabSwitches },
+      }).catch(() => undefined);
     };
 
     const handleVisibility = () => {
@@ -445,32 +481,92 @@ export default function ExamSession() {
       registerTabSwitch();
     };
 
+    // Deteção de Abandono de Página (unloading/closing tab)
+    const handleUnload = () => {
+      logProctoringEvent(
+        user.id,
+        examId,
+        "pagina_abandonada",
+        "O estudante fechou ou navegou para fora da página de exame"
+      );
+    };
+
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("blur", handleBlur);
+    window.addEventListener("beforeunload", handleUnload);
+    window.addEventListener("pagehide", handleUnload);
+
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("beforeunload", handleUnload);
+      window.removeEventListener("pagehide", handleUnload);
     };
   }, [step, toast, maxTabSwitches, examId, user, stopWebcam, capturePhoto]);
 
-  // Anti-cheat: bloquear copiar/colar
+  // Anti-cheat: bloquear e registar copiar, colar e atalhos de sessão anormal
   useEffect(() => {
-    if (step !== "exam") return;
-    const block = (e: Event) => e.preventDefault();
-    const blockKeys = (e: KeyboardEvent) => {
-      if (e.ctrlKey && ["c", "v", "x", "a"].includes(e.key.toLowerCase())) e.preventDefault();
+    if (step !== "exam" || !user?.id || !examId) return;
+
+    const handleCopy = (e: Event) => {
+      e.preventDefault();
+      logProctoringEvent(
+        user.id,
+        examId,
+        "tentativa_copia",
+        "Tentativa de copiar texto do exame detetada"
+      );
+      toast({ title: "⚠️ Ação bloqueada", description: "Tentativa de cópia registada no relatório de segurança.", variant: "destructive" });
     };
-    document.addEventListener("copy", block);
-    document.addEventListener("paste", block);
-    document.addEventListener("contextmenu", block);
+
+    const handlePaste = (e: Event) => {
+      e.preventDefault();
+      logProctoringEvent(
+        user.id,
+        examId,
+        "tentativa_cola",
+        "Tentativa de colar texto externo na prova detetada"
+      );
+      toast({ title: "⚠️ Ação bloqueada", description: "Tentativa de colagem registada no relatório de segurança.", variant: "destructive" });
+    };
+
+    const blockKeys = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      // Bloqueio de Cópia / Cola
+      if (e.ctrlKey && ["c", "v", "x", "a"].includes(key)) {
+        e.preventDefault();
+        if (key === "c") {
+          logProctoringEvent(user.id, examId, "tentativa_copia", "Atalho Ctrl+C utilizado na prova");
+        } else if (key === "v") {
+          logProctoringEvent(user.id, examId, "tentativa_cola", "Atalho Ctrl+V utilizado na prova");
+        }
+      }
+
+      // Bloqueio de DevTools e Alterações Anormais na Sessão
+      if (e.key === "F12" || ((e.ctrlKey || e.metaKey) && e.shiftKey && ["i", "j", "c"].includes(key))) {
+        e.preventDefault();
+        logProctoringEvent(
+          user.id,
+          examId,
+          "sessao_anormal",
+          `Tentativa de inspecionar elementos/DevTools (${e.key})`
+        );
+        toast({ title: "⚠️ Alteração de sessão", description: "Atalho indevido registado.", variant: "destructive" });
+      }
+    };
+
+    document.addEventListener("copy", handleCopy);
+    document.addEventListener("paste", handlePaste);
+    document.addEventListener("contextmenu", (e) => e.preventDefault());
     document.addEventListener("keydown", blockKeys);
+
     return () => {
-      document.removeEventListener("copy", block);
-      document.removeEventListener("paste", block);
-      document.removeEventListener("contextmenu", block);
+      document.removeEventListener("copy", handleCopy);
+      document.removeEventListener("paste", handlePaste);
+      document.removeEventListener("contextmenu", (e) => e.preventDefault());
       document.removeEventListener("keydown", blockKeys);
     };
-  }, [step]);
+  }, [step, user, examId, toast]);
 
   // Tirar fotos durante o exame (inicial + intervalo contínuo)
   useEffect(() => {
@@ -540,6 +636,30 @@ export default function ExamSession() {
       setSubmittingDocument(false);
     }
   }, [examId, user]);
+
+  const handleStartExam = async () => {
+    setStep("exam");
+    if (user?.id && examId) {
+      try {
+        await (supabase as any).from("exam_results").upsert({
+          student_id: user.id,
+          test_id: examId,
+          status: "in_progress",
+          started_at: new Date().toISOString(),
+          tab_switches: 0,
+        }, { onConflict: "student_id,test_id" });
+
+        logProctoringEvent(
+          user.id,
+          examId,
+          "saida_modo_exame",
+          "Início de sessão de avaliação supervisionada"
+        );
+      } catch (e) {
+        console.error("Erro ao registar início do exame:", e);
+      }
+    }
+  };
 
   const handleSubmit = async () => {
     if (!user || !examId) return;
@@ -690,7 +810,7 @@ export default function ExamSession() {
                   <Camera className="h-4 w-4 animate-spin mr-2" /> A solicitar permissão ao navegador...
                 </Button>
               ) : (
-                <Button className="w-full gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-5 text-sm shadow-md" onClick={() => setStep("exam")}>
+                <Button className="w-full gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-5 text-sm shadow-md" onClick={handleStartExam}>
                   <CheckCircle2 className="h-5 w-5" /> Iniciar Avaliação
                 </Button>
               )}

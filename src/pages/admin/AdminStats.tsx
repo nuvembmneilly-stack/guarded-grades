@@ -1,14 +1,21 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
-import { PageHeader, StatsCard } from "@/components/dashboard/StatsCard";
+import { PageHeader } from "@/components/dashboard/StatsCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Users, BookOpen, Award, TrendingUp } from "lucide-react";
+import { Users, BookOpen, Award, TrendingUp, BarChart3, PieChart as PieIcon } from "lucide-react";
+import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, PieChart, Pie, Cell } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
+import { useTheme } from "@/contexts/ThemeContext";
 
-const COLORS = ["hsl(175, 60%, 40%)", "hsl(217, 71%, 25%)", "hsl(37, 95%, 55%)", "hsl(205, 80%, 50%)", "hsl(152, 60%, 42%)"];
+const fadeUp = (delay = 0) => ({
+  initial: { opacity: 0, y: 20 },
+  animate: { opacity: 1, y: 0 },
+  transition: { duration: 0.4, delay },
+});
 
 export default function AdminStats() {
+  const { chartPalette } = useTheme();
   const { data: userCount = 0 } = useQuery({
     queryKey: ["stats-user-count"],
     queryFn: async () => {
@@ -57,7 +64,6 @@ export default function AdminStats() {
     ? Math.round((completed.filter((r) => r.score && r.max_score && r.score >= r.max_score * 0.5).length / completed.length) * 100)
     : 0;
 
-  // Score distribution chart data
   const scoreRanges = [
     { range: "0-20%", count: 0 }, { range: "20-40%", count: 0 }, { range: "40-60%", count: 0 },
     { range: "60-80%", count: 0 }, { range: "80-100%", count: 0 },
@@ -73,49 +79,142 @@ export default function AdminStats() {
 
   return (
     <DashboardLayout role="admin">
-      <PageHeader title="Estatísticas" subtitle="Análise detalhada da plataforma" />
+      <PageHeader title="Estatísticas Globais" subtitle="Análise estatística e métricas de desempenho da plataforma" />
+
+      {/* KPI Stats Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <StatsCard title="Total Utilizadores" value={userCount.toLocaleString()} icon={Users} variant="primary" />
-        <StatsCard title="Cursos Ativos" value={courseCount.toString()} icon={BookOpen} />
-        <StatsCard title="Taxa Aprovação" value={`${passRate}%`} icon={Award} variant="secondary" />
-        <StatsCard title="Exames Realizados" value={completed.length.toString()} icon={TrendingUp} />
+        <motion.div {...fadeUp(0)}>
+          <Card className="border-0 shadow-elevated hover:shadow-glow transition-all">
+            <CardContent className="p-5 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Total Utilizadores</p>
+                <p className="text-3xl font-heading font-bold mt-1 text-blue-600">{userCount.toLocaleString()}</p>
+              </div>
+              <div className="h-12 w-12 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-600">
+                <Users className="h-6 w-6" />
+              </div>
+            </CardContent>
+          </Card>
+        </motion.div>
+
+        <motion.div {...fadeUp(0.05)}>
+          <Card className="border-0 shadow-elevated hover:shadow-glow transition-all">
+            <CardContent className="p-5 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Cursos Ativos</p>
+                <p className="text-3xl font-heading font-bold mt-1 text-violet-600">{courseCount}</p>
+              </div>
+              <div className="h-12 w-12 rounded-xl bg-violet-500/10 flex items-center justify-center text-violet-600">
+                <BookOpen className="h-6 w-6" />
+              </div>
+            </CardContent>
+          </Card>
+        </motion.div>
+
+        <motion.div {...fadeUp(0.1)}>
+          <Card className="border-0 shadow-elevated hover:shadow-glow transition-all">
+            <CardContent className="p-5 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Taxa Aprovação</p>
+                <p className="text-3xl font-heading font-bold mt-1 text-emerald-600">{passRate}%</p>
+              </div>
+              <div className="h-12 w-12 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-600">
+                <Award className="h-6 w-6" />
+              </div>
+            </CardContent>
+          </Card>
+        </motion.div>
+
+        <motion.div {...fadeUp(0.15)}>
+          <Card className="border-0 shadow-elevated hover:shadow-glow transition-all">
+            <CardContent className="p-5 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Exames Concluídos</p>
+                <p className="text-3xl font-heading font-bold mt-1 text-amber-600">{completed.length}</p>
+              </div>
+              <div className="h-12 w-12 rounded-xl bg-amber-500/10 flex items-center justify-center text-amber-600">
+                <TrendingUp className="h-6 w-6" />
+              </div>
+            </CardContent>
+          </Card>
+        </motion.div>
       </div>
+
+      {/* Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card>
-          <CardHeader><CardTitle className="font-heading">Distribuição por Curso</CardTitle></CardHeader>
-          <CardContent>
-            {courseDistribution.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Sem dados de inscrições.</p>
-            ) : (
-              <ResponsiveContainer width="100%" height={250}>
-                <PieChart>
-                  <Pie data={courseDistribution} cx="50%" cy="50%" outerRadius={90} dataKey="value" label={({ name, pct }) => `${name} (${pct}%)`}>
-                    {courseDistribution.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
-                  </Pie>
-                  <Tooltip />
-                </PieChart>
-              </ResponsiveContainer>
-            )}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader><CardTitle className="font-heading">Distribuição de Notas</CardTitle></CardHeader>
-          <CardContent>
-            {completed.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Sem dados de exames.</p>
-            ) : (
-              <ResponsiveContainer width="100%" height={250}>
-                <BarChart data={scoreRanges}>
-                  <XAxis dataKey="range" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip />
-                  <Bar dataKey="count" fill="hsl(175, 60%, 40%)" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </CardContent>
-        </Card>
+        <motion.div {...fadeUp(0.2)}>
+          <Card className="shadow-card h-full">
+            <CardHeader className="pb-2 border-b">
+              <CardTitle className="font-heading text-base flex items-center gap-2">
+                <PieIcon className="h-5 w-5 text-secondary" />
+                Distribuição de Inscrições por Curso
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="pt-6">
+              {courseDistribution.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 py-12 text-muted-foreground">
+                  <PieIcon className="h-10 w-10 opacity-30" />
+                  <p className="text-sm">Sem dados de inscrições registrados.</p>
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height={260}>
+                  <PieChart>
+                    <Pie data={courseDistribution} cx="50%" cy="50%" outerRadius={95} dataKey="value" label={({ name, pct }) => `${name} (${pct}%)`}>
+                      {courseDistribution.map((_, i) => <Cell key={i} fill={chartPalette[i % chartPalette.length]} />)}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "hsl(var(--popover))",
+                        border: "1px solid hsl(var(--border))",
+                        borderRadius: "8px",
+                        color: "hsl(var(--popover-foreground))",
+                        fontSize: "12px",
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              )}
+            </CardContent>
+          </Card>
+        </motion.div>
+
+        <motion.div {...fadeUp(0.25)}>
+          <Card className="shadow-card h-full">
+            <CardHeader className="pb-2 border-b">
+              <CardTitle className="font-heading text-base flex items-center gap-2">
+                <BarChart3 className="h-5 w-5 text-secondary" />
+                Distribuição de Notas dos Exames
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="pt-6">
+              {completed.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 py-12 text-muted-foreground">
+                  <BarChart3 className="h-10 w-10 opacity-30" />
+                  <p className="text-sm">Sem dados de exames concluídos.</p>
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height={260}>
+                  <BarChart data={scoreRanges}>
+                    <XAxis dataKey="range" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "hsl(var(--popover))",
+                        border: "1px solid hsl(var(--border))",
+                        borderRadius: "8px",
+                        color: "hsl(var(--popover-foreground))",
+                        fontSize: "12px",
+                      }}
+                    />
+                    <Bar dataKey="count" fill={chartPalette[0]} radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </CardContent>
+          </Card>
+        </motion.div>
       </div>
     </DashboardLayout>
   );
 }
+

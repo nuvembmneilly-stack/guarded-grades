@@ -88,9 +88,9 @@ export function ReferencePhotoUpload({
   };
 
   return (
-    <Card className="border-blue-200/60 bg-gradient-to-br from-blue-50/60 to-slate-50 overflow-hidden shadow-sm">
+    <Card className="border-primary/25 bg-gradient-to-br from-primary/5 via-card to-card overflow-hidden shadow-sm">
       <CardContent className="p-4 sm:p-5 flex flex-col sm:flex-row items-center gap-4">
-        <div className="relative h-20 w-20 rounded-2xl overflow-hidden bg-slate-900 border-2 border-blue-400/80 shadow-md shrink-0 flex items-center justify-center">
+        <div className="relative h-20 w-20 rounded-2xl overflow-hidden bg-slate-900 border-2 border-primary/70 shadow-md shrink-0 flex items-center justify-center">
           {photoUrl ? (
             <img
               src={photoUrl}
@@ -100,20 +100,20 @@ export function ReferencePhotoUpload({
           ) : (
             <User className="h-10 w-10 text-slate-400" />
           )}
-          <div className="absolute bottom-0 inset-x-0 bg-blue-600/90 py-0.5 text-center">
-            <span className="text-[9px] font-bold text-white uppercase tracking-wider">OFICIAL</span>
+          <div className="absolute bottom-0 inset-x-0 bg-primary/90 py-0.5 text-center">
+            <span className="text-[9px] font-bold text-primary-foreground uppercase tracking-wider">OFICIAL</span>
           </div>
         </div>
 
         <div className="flex-1 space-y-1 text-center sm:text-left">
           <div className="flex items-center justify-center sm:justify-start gap-2">
-            <h4 className="font-semibold text-sm text-slate-900">Foto de Referência Facial</h4>
+            <h4 className="font-semibold text-sm text-foreground">Foto de Referência Facial</h4>
             {photoUrl ? (
-              <Badge className="bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20 text-[10px] gap-1">
+              <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 text-[10px] gap-1">
                 <CheckCircle2 className="h-3 w-3" /> Verificada
               </Badge>
             ) : (
-              <Badge variant="outline" className="text-amber-700 border-amber-300 text-[10px]">
+              <Badge variant="outline" className="text-amber-700 dark:text-amber-300 border-amber-500/40 text-[10px]">
                 Pendente
               </Badge>
             )}
@@ -136,7 +136,7 @@ export function ReferencePhotoUpload({
               size="sm"
               variant={photoUrl ? "outline" : "default"}
               className={`w-full sm:w-auto gap-2 text-xs font-medium ${
-                !photoUrl ? "bg-blue-600 hover:bg-blue-700 text-white shadow-sm" : ""
+                !photoUrl ? "bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm" : ""
               }`}
               disabled={uploading}
               asChild
@@ -145,7 +145,7 @@ export function ReferencePhotoUpload({
                 {uploading ? (
                   <Camera className="h-3.5 w-3.5 animate-spin" />
                 ) : photoUrl ? (
-                  <Upload className="h-3.5 w-3.5 text-blue-600" />
+                  <Upload className="h-3.5 w-3.5 text-primary" />
                 ) : (
                   <ShieldCheck className="h-3.5 w-3.5" />
                 )}

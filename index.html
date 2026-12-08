@@ -7,6 +7,26 @@
     <meta name="description" content="Plataforma de universidade online com sistema avançado de segurança para exames." />
     <meta name="author" content="UniOnline" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem("unionline_theme_mode_v1") || "blue";
+          var lightVar = localStorage.getItem("unionline_light_variant_v1") || "blue";
+          var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var resolved = mode === "auto" ? (prefersDark ? "dark" : (lightVar === "red" ? "red" : "blue")) : mode;
+          if (resolved !== "red" && resolved !== "blue" && resolved !== "dark") resolved = "blue";
+          var root = document.documentElement;
+          root.setAttribute("data-theme", resolved);
+          if (resolved === "dark") {
+            root.classList.add("dark");
+            root.style.colorScheme = "dark";
+          } else {
+            root.classList.remove("dark");
+            root.style.colorScheme = "light";
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

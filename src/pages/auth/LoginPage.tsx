@@ -1,7 +1,10 @@
 import { useState, useEffect, useRef } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { supabase } from "@/integrations/supabase/client";
+import { FacialVerificationModal } from "@/components/auth/FacialVerificationModal";
+import { ThemeSwitcher } from "@/components/theme/ThemeSwitcher";
 
 /* ─────────────────────────────────────────────
    Institutional CSS — clean, sober, academic
@@ -16,7 +19,8 @@ const CSS = `
     display: flex;
     flex-direction: column;
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    background: #f4f6f9;
+    background: hsl(var(--background));
+    color: hsl(var(--foreground));
   }
 
   /* ── Page wrapper ── */
@@ -33,7 +37,7 @@ const CSS = `
   .ui-left {
     width: 42%;
     flex-shrink: 0;
-    background: linear-gradient(160deg, #0b1a33 0%, #0d2247 55%, #0b1a33 100%);
+    background: var(--gradient-hero);
     display: flex;
     flex-direction: column;
     padding: 3rem 3.5rem;
@@ -152,7 +156,8 @@ const CSS = `
   ══════════════════════════════════════ */
   .ui-right {
     flex: 1;
-    background: #ffffff;
+    background: hsl(var(--card));
+    color: hsl(var(--card-foreground));
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -169,13 +174,13 @@ const CSS = `
   .ui-form-title {
     font-size: 1.5rem;
     font-weight: 700;
-    color: #0b1a33;
+    color: hsl(var(--foreground));
     margin-bottom: 0.35rem;
     letter-spacing: -0.3px;
   }
   .ui-form-sub {
     font-size: 0.875rem;
-    color: #6b7280;
+    color: hsl(var(--muted-foreground));
     margin-bottom: 2rem;
     line-height: 1.5;
   }
@@ -186,7 +191,7 @@ const CSS = `
     display: block;
     font-size: 0.8125rem;
     font-weight: 600;
-    color: #374151;
+    color: hsl(var(--foreground));
     margin-bottom: 0.45rem;
     letter-spacing: 0.01em;
   }
@@ -195,20 +200,20 @@ const CSS = `
   .ui-input {
     width: 100%;
     padding: 0.75rem 1rem;
-    border: 1.5px solid #d1d5db;
+    border: 1.5px solid hsl(var(--input));
     border-radius: 8px;
     font-family: inherit;
     font-size: 0.9rem;
-    color: #111827;
-    background: #fff;
+    color: hsl(var(--foreground));
+    background: hsl(var(--background));
     outline: none;
     transition: border-color 0.18s, box-shadow 0.18s;
     line-height: 1.5;
   }
-  .ui-input::placeholder { color: #9ca3af; }
+  .ui-input::placeholder { color: hsl(var(--muted-foreground)); }
   .ui-input:focus {
-    border-color: #0b1a33;
-    box-shadow: 0 0 0 3px rgba(11, 26, 51, 0.08);
+    border-color: hsl(var(--primary));
+    box-shadow: 0 0 0 3px hsl(var(--primary) / 0.16);
   }
   .ui-input.has-error {
     border-color: #dc2626;
@@ -255,7 +260,7 @@ const CSS = `
     align-items: center;
     gap: 0.45rem;
     font-size: 0.8125rem;
-    color: #4b5563;
+    color: hsl(var(--muted-foreground));
     cursor: pointer;
     user-select: none;
   }
@@ -263,25 +268,25 @@ const CSS = `
     width: 15px;
     height: 15px;
     border-radius: 3px;
-    accent-color: #0b1a33;
+    accent-color: hsl(var(--primary));
     cursor: pointer;
   }
   .ui-forgot {
     font-size: 0.8125rem;
-    color: #0b1a33;
+    color: hsl(var(--primary));
     text-decoration: none;
     font-weight: 500;
     border-bottom: 1px solid transparent;
     transition: border-color 0.15s, color 0.15s;
   }
-  .ui-forgot:hover { color: #f5a623; border-color: #f5a623; }
+  .ui-forgot:hover { opacity: 0.85; border-color: hsl(var(--primary)); }
 
   /* Submit button */
   .ui-btn {
     width: 100%;
     padding: 0.825rem 1.5rem;
-    background: #0b1a33;
-    color: #ffffff;
+    background: hsl(var(--primary));
+    color: hsl(var(--primary-foreground));
     border: none;
     border-radius: 8px;
     font-family: inherit;
@@ -293,10 +298,10 @@ const CSS = `
     align-items: center;
     justify-content: center;
     gap: 0.625rem;
-    transition: background 0.2s, transform 0.15s;
+    transition: opacity 0.2s, transform 0.15s;
     line-height: 1;
   }
-  .ui-btn:hover:not(:disabled) { background: #0d2247; }
+  .ui-btn:hover:not(:disabled) { opacity: 0.92; }
   .ui-btn:active:not(:disabled) { transform: scale(0.985); }
   .ui-btn:disabled { opacity: 0.65; cursor: not-allowed; }
 
@@ -328,23 +333,23 @@ const CSS = `
     content: '';
     flex: 1;
     height: 1px;
-    background: #e5e7eb;
+    background: hsl(var(--border));
   }
 
   /* Register link */
   .ui-register {
     text-align: center;
     font-size: 0.8125rem;
-    color: #6b7280;
+    color: hsl(var(--muted-foreground));
   }
   .ui-register a {
-    color: #0b1a33;
+    color: hsl(var(--primary));
     font-weight: 600;
     text-decoration: none;
     border-bottom: 1px solid transparent;
     transition: color 0.15s, border-color 0.15s;
   }
-  .ui-register a:hover { color: #f5a623; border-color: #f5a623; }
+  .ui-register a:hover { opacity: 0.85; border-color: hsl(var(--primary)); }
 
   /* ── Right footer ── */
   .ui-right-footer {
@@ -489,10 +494,33 @@ export default function LoginPage() {
   const [emailErr, setEmailErr] = useState("");
   const [passErr, setPassErr] = useState("");
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const { signIn } = useAuth();
+  const { user, roles, profile, isFaciallyVerified, setFacialVerificationVerified, signIn, signOut } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { toast } = useToast();
   const styleRef = useRef(false);
+
+  // Estado para controlo da verificação facial no login de estudantes
+  const [showFaceVerification, setShowFaceVerification] = useState(false);
+  const [pendingStudent, setPendingStudent] = useState<{
+    id: string;
+    name: string;
+    email: string;
+    referencePhotoUrl: string | null;
+  } | null>(null);
+
+  /* Se o estudante já estiver autenticado por credenciais mas necessitar de verificação facial */
+  useEffect(() => {
+    if (user && roles.includes("student") && !isFaciallyVerified) {
+      setPendingStudent({
+        id: user.id,
+        name: profile?.full_name || "Estudante",
+        email: profile?.email || user.email || "",
+        referencePhotoUrl: (profile as any)?.reference_photo_url || profile?.avatar_url || null,
+      });
+      setShowFaceVerification(true);
+    }
+  }, [user, roles, isFaciallyVerified, profile]);
 
   /* Inject CSS once */
   useEffect(() => {
@@ -542,18 +570,84 @@ export default function LoginPage() {
     e.preventDefault();
     if (!validate()) return;
     setLoading(true);
+
+    // Etapa 1 — Validação de Credenciais existente
     const { error } = await signIn(email, password);
     setLoading(false);
+
     if (error) {
       const msg = error.message?.includes("Invalid")
         ? "E-mail ou senha incorretos. Verifique e tente novamente."
         : error.message;
       addToast("Erro de autenticação", msg, "error");
       toast({ title: "Erro no login", description: msg, variant: "destructive" });
-    } else {
-      addToast("Acesso autorizado", "A redirecionar para o seu painel...", "success");
-      setTimeout(() => navigate("/"), 1000);
+      return;
     }
+
+    // Identificar o utilizador e papel
+    const { data: { user: authedUser } } = await supabase.auth.getUser();
+    if (!authedUser) {
+      navigate("/");
+      return;
+    }
+
+    const { data: rolesData } = await supabase
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", authedUser.id);
+    const userRoles = (rolesData || []).map((r: any) => r.role);
+
+    // Se for administrador ou professor, avança imediatamente sem verificação facial de estudante
+    if (userRoles.includes("admin")) {
+      addToast("Acesso autorizado", "A redirecionar para o painel de administração...", "success");
+      setTimeout(() => navigate("/admin"), 800);
+      return;
+    }
+    if (userRoles.includes("professor")) {
+      addToast("Acesso autorizado", "A redirecionar para a área do professor...", "success");
+      setTimeout(() => navigate("/professor"), 800);
+      return;
+    }
+
+    // Se for estudante: Etapa 2 — Consultar fotografia de referência e abrir fluxo de verificação facial
+    if (userRoles.includes("student")) {
+      const { data: profileData } = await (supabase as any)
+        .from("profiles")
+        .select("full_name, email, reference_photo_url, avatar_url")
+        .eq("id", authedUser.id)
+        .maybeSingle();
+
+      setPendingStudent({
+        id: authedUser.id,
+        name: profileData?.full_name || "Estudante",
+        email: profileData?.email || email,
+        referencePhotoUrl: profileData?.reference_photo_url || profileData?.avatar_url || null,
+      });
+      setShowFaceVerification(true);
+    } else {
+      setTimeout(() => navigate("/"), 800);
+    }
+  };
+
+  const handleVerificationSuccess = (verificationId?: string, isPendingReview?: boolean) => {
+    setFacialVerificationVerified(true, verificationId);
+    setShowFaceVerification(false);
+    if (isPendingReview) {
+      addToast(
+        "Acesso Autorizado",
+        "A tua fotografia e análise neural foram enviadas ao administrador para validação.",
+        "success"
+      );
+    } else {
+      addToast("Identidade confirmada", "Acesso ao portal do estudante autorizado!", "success");
+    }
+    setTimeout(() => navigate("/student"), 800);
+  };
+
+  const handleVerificationCancel = async () => {
+    setShowFaceVerification(false);
+    setPendingStudent(null);
+    await signOut();
   };
 
   return (
@@ -604,11 +698,35 @@ export default function LoginPage() {
             <blockquote className="ui-quote">
               <p>"Estudar já não tem hora nem lugar! Descubra o ensino mais prático da <strong>UniOnline</strong>."</p>
             </blockquote>
+            <div style={{ marginTop: "1.75rem" }}>
+              <Link
+                to="/courses"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.5rem",
+                  background: "rgba(245, 166, 35, 0.15)",
+                  color: "#f5a623",
+                  border: "1px solid rgba(245, 166, 35, 0.35)",
+                  padding: "0.65rem 1.15rem",
+                  borderRadius: "8px",
+                  fontSize: "0.8125rem",
+                  fontWeight: 600,
+                  textDecoration: "none",
+                  transition: "background 0.2s"
+                }}
+              >
+                🎓 Explorar Cursos Disponíveis →
+              </Link>
+            </div>
           </div>
         </aside>
 
         {/* ── RIGHT: Form Panel ── */}
         <main className="ui-right">
+          <div style={{ position: "absolute", top: "1.25rem", right: "1.5rem" }}>
+            <ThemeSwitcher variant="header" />
+          </div>
           <div className="ui-form-wrap">
             <h2 className="ui-form-title">Entrar na sua conta</h2>
             <p className="ui-form-sub">Preencha os seus dados de acesso para continuar</p>
@@ -704,14 +822,35 @@ export default function LoginPage() {
               {/* Register link */}
               <p className="ui-register">
                 Ainda não tem uma conta?{" "}
-                <a
-                  href="https://inscricoes.unisced.edu.mz"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
+                <Link to="/register">
                   Inscreva-se já
-                </a>
+                </Link>
               </p>
+
+              {/* Public Course Catalog Direct Action */}
+              <div style={{ textAlign: "center", marginTop: "1.25rem" }}>
+                <Link
+                  to="/courses"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "0.5rem",
+                    width: "100%",
+                    padding: "0.7rem 1rem",
+                    borderRadius: "8px",
+                    border: "1.5px solid #0b1a33",
+                    color: "#0b1a33",
+                    fontWeight: 600,
+                    fontSize: "0.8125rem",
+                    textDecoration: "none",
+                    transition: "all 0.15s ease",
+                    background: "#ffffff"
+                  }}
+                >
+                  🎓 Ver Cursos Disponíveis & Inscrever-se
+                </Link>
+              </div>
             </form>
           </div>
 
@@ -721,6 +860,19 @@ export default function LoginPage() {
           </p>
         </main>
       </div>
+
+      {/* Modal institucional de verificação facial durante o login */}
+      {showFaceVerification && pendingStudent && (
+        <FacialVerificationModal
+          isOpen={showFaceVerification}
+          studentId={pendingStudent.id}
+          studentName={pendingStudent.name}
+          studentEmail={pendingStudent.email}
+          referencePhotoUrl={pendingStudent.referencePhotoUrl}
+          onSuccess={handleVerificationSuccess}
+          onCancel={handleVerificationCancel}
+        />
+      )}
     </div>
   );
 }

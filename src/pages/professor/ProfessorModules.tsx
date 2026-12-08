@@ -17,7 +17,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 
 export default function ProfessorModules() {
-  const { user } = useAuth();
+  const { user, roles } = useAuth();
+  const isAdmin = roles.includes("admin");
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -30,24 +31,30 @@ export default function ProfessorModules() {
   const [topicDesc, setTopicDesc] = useState("");
 
   const { data: subjects = [] } = useQuery({
-    queryKey: ["prof-subjects", user?.id],
+    queryKey: ["prof-subjects", user?.id, isAdmin],
     queryFn: async () => {
-      const { data } = await supabase.from("subjects").select("id, name").eq("professor_id", user!.id);
+      let query = supabase.from("subjects").select("id, name");
+      if (!isAdmin) {
+        query = query.eq("professor_id", user!.id);
+      }
+      const { data } = await query.order("name");
       return data || [];
     },
     enabled: !!user,
   });
 
   const { data: modules = [], isLoading } = useQuery({
-    queryKey: ["prof-modules", user?.id],
+    queryKey: ["prof-modules", user?.id, isAdmin, subjects],
     queryFn: async () => {
       const subIds = subjects.map(s => s.id);
-      if (!subIds.length) return [];
-      const { data } = await supabase
+      if (!subIds.length && !isAdmin) return [];
+      let query = supabase
         .from("modules" as any)
-        .select("*, subjects(name), materials(id), topics(id, title, description, order_index)")
-        .in("subject_id", subIds)
-        .order("order_index");
+        .select("*, subjects(name), materials(id), topics(id, title, description, order_index)");
+      if (!isAdmin) {
+        query = query.in("subject_id", subIds);
+      }
+      const { data } = await query.order("order_index");
       return (data || []).map((m: any) => ({
         ...m,
         subjectName: m.subjects?.name,
@@ -55,7 +62,7 @@ export default function ProfessorModules() {
         topicList: m.topics || [],
       }));
     },
-    enabled: subjects.length > 0,
+    enabled: isAdmin || subjects.length > 0,
   });
 
   const createModule = useMutation({

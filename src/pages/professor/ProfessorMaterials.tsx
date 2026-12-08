@@ -18,7 +18,8 @@ const typeIcons: Record<string, any> = { pdf: FileText, video: Video, slides: Pr
 const typeColors: Record<string, string> = { pdf: "text-destructive", video: "text-info", slides: "text-warning" };
 
 export default function ProfessorMaterials() {
-  const { user } = useAuth();
+  const { user, roles } = useAuth();
+  const isAdmin = roles.includes("admin");
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -28,34 +29,46 @@ export default function ProfessorMaterials() {
   const [file, setFile] = useState<File | null>(null);
 
   const { data: subjects = [] } = useQuery({
-    queryKey: ["prof-subjects-mat", user?.id],
+    queryKey: ["prof-subjects-mat", user?.id, isAdmin],
     queryFn: async () => {
-      const { data } = await (supabase as any).from("subjects").select("id, name").eq("professor_id", user!.id);
+      let query = (supabase as any).from("subjects").select("id, name");
+      if (!isAdmin) {
+        query = query.eq("professor_id", user!.id);
+      }
+      const { data } = await query.order("name");
       return data || [];
     },
     enabled: !!user,
   });
 
   const { data: modules = [] } = useQuery({
-    queryKey: ["prof-modules-mat", user?.id, subjects],
+    queryKey: ["prof-modules-mat", user?.id, isAdmin, subjects],
     queryFn: async () => {
       const subIds = (subjects as any[]).map((s: any) => s.id);
-      if (!subIds.length) return [];
-      const { data } = await (supabase as any).from("modules").select("id, title, subject_id, subjects(name)").in("subject_id", subIds).order("order_index");
+      if (!subIds.length && !isAdmin) return [];
+      let query = (supabase as any).from("modules").select("id, title, subject_id, subjects(name)");
+      if (!isAdmin) {
+        query = query.in("subject_id", subIds);
+      }
+      const { data } = await query.order("order_index");
       return data || [];
     },
-    enabled: (subjects as any[]).length > 0,
+    enabled: isAdmin || (subjects as any[]).length > 0,
   });
 
   const { data: materials = [], isLoading } = useQuery({
-    queryKey: ["prof-materials", user?.id, modules],
+    queryKey: ["prof-materials", user?.id, isAdmin, modules],
     queryFn: async () => {
       const modIds = (modules as any[]).map((m: any) => m.id);
-      if (!modIds.length) return [];
-      const { data } = await (supabase as any).from("materials").select("*, modules(name, subjects(name))").in("module_id", modIds).order("created_at", { ascending: false });
+      if (!modIds.length && !isAdmin) return [];
+      let query = (supabase as any).from("materials").select("*, modules(name, subjects(name))");
+      if (!isAdmin && modIds.length > 0) {
+        query = query.in("module_id", modIds);
+      }
+      const { data } = await query.order("created_at", { ascending: false });
       return data || [];
     },
-    enabled: (modules as any[]).length > 0,
+    enabled: isAdmin || (modules as any[]).length > 0,
   });
 
   const uploadMaterial = useMutation({

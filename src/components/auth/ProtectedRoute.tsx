@@ -8,7 +8,7 @@ interface ProtectedRouteProps {
 }
 
 export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) {
-  const { user, roles, loading } = useAuth();
+  const { user, roles, loading, isFaciallyVerified } = useAuth();
 
   if (loading) {
     return (
@@ -22,12 +22,24 @@ export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) 
   }
 
   if (!user) return <Navigate to="/login" replace />;
-  if (requiredRole && !roles.includes(requiredRole)) {
+
+  const isAdmin = roles.includes("admin");
+  const hasAccess =
+    !requiredRole ||
+    roles.includes(requiredRole) ||
+    (isAdmin && requiredRole === "professor");
+
+  if (!hasAccess) {
     // Redirect to the correct dashboard based on their actual role
-    if (roles.includes("admin")) return <Navigate to="/admin" replace />;
+    if (isAdmin) return <Navigate to="/admin" replace />;
     if (roles.includes("professor")) return <Navigate to="/professor" replace />;
     if (roles.includes("student")) return <Navigate to="/student" replace />;
     return <Navigate to="/" replace />;
+  }
+
+  // Controlo de acesso biométrico institucional: apenas estudantes puros necessitam de verificação facial (admins têm acesso livre)
+  if (requiredRole === "student" && !isAdmin && roles.includes("student") && !isFaciallyVerified) {
+    return <Navigate to="/login?require_verification=true" replace />;
   }
 
   return <>{children}</>;

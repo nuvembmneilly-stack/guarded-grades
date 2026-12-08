@@ -9,18 +9,24 @@ import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
+import { useTheme } from "@/contexts/ThemeContext";
 
 export default function ProfessorDashboard() {
-  const { user, profile } = useAuth();
+  const { user, profile, roles } = useAuth();
+  const { chartPalette } = useTheme();
+  const isAdmin = roles.includes("admin");
   const navigate = useNavigate();
 
   const { data: subjects = [] } = useQuery({
-    queryKey: ["professor-subjects", user?.id],
+    queryKey: ["professor-subjects", user?.id, isAdmin],
     queryFn: async () => {
-      const { data } = await supabase
+      let query = supabase
         .from("subjects")
-        .select("*, modules(id)")
-        .eq("professor_id", user!.id);
+        .select("*, modules(id)");
+      if (!isAdmin) {
+        query = query.eq("professor_id", user!.id);
+      }
+      const { data } = await query;
       const subjectIds = (data || []).map((s: any) => s.id);
       const { data: enrollData } = subjectIds.length
         ? await supabase.from("enrollments").select("subject_id").in("subject_id", subjectIds)
@@ -69,7 +75,10 @@ export default function ProfessorDashboard() {
 
   return (
     <DashboardLayout role="professor">
-      <PageHeader title="Dashboard do Professor" subtitle={`Bem-vindo(a), ${profile?.full_name || "Professor"}`} />
+      <PageHeader
+        title={isAdmin ? "Painel Docente (Visão Global)" : "Dashboard do Professor"}
+        subtitle={`Bem-vindo(a), ${profile?.full_name || (isAdmin ? "Administrador" : "Professor")}`}
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <StatsCard title="Disciplinas" value={String(subjects.length)} icon={BookOpen} variant="primary" />
@@ -112,7 +121,7 @@ export default function ProfessorDashboard() {
                       <XAxis dataKey="name" tick={{ fontSize: 10 }} />
                       <YAxis tick={{ fontSize: 11 }} />
                       <Tooltip />
-                      <Bar dataKey="alunos" fill="hsl(175, 60%, 40%)" radius={[6, 6, 0, 0]} />
+                      <Bar dataKey="alunos" fill={chartPalette[0]} radius={[6, 6, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </CardContent>

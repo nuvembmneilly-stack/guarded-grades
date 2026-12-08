@@ -9,15 +9,19 @@ import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
 
 export default function ProfessorSubjects() {
-  const { user } = useAuth();
+  const { user, roles } = useAuth();
+  const isAdmin = roles.includes("admin");
 
   const { data: subjects = [], isLoading } = useQuery({
-    queryKey: ["professor-subjects-page", user?.id],
+    queryKey: ["professor-subjects-page", user?.id, isAdmin],
     queryFn: async () => {
-      const { data } = await supabase
+      let query = supabase
         .from("subjects")
-        .select("*, modules(id), enrollments(id), courses(name)")
-        .eq("professor_id", user!.id);
+        .select("*, modules(id), enrollments(id), courses(name)");
+      if (!isAdmin) {
+        query = query.eq("professor_id", user!.id);
+      }
+      const { data } = await query.order("name");
       return (data || []).map((s: any) => ({
         ...s,
         moduleCount: s.modules?.length || 0,
@@ -30,7 +34,10 @@ export default function ProfessorSubjects() {
 
   return (
     <DashboardLayout role="professor">
-      <PageHeader title="Minhas Disciplinas" subtitle="Gerir disciplinas atribuídas" />
+      <PageHeader
+        title={isAdmin ? "Disciplinas (Gestão Docente)" : "Minhas Disciplinas"}
+        subtitle={isAdmin ? "Visualização global de todas as disciplinas da plataforma" : "Gerir disciplinas atribuídas"}
+      />
       {isLoading ? (
         <p className="text-sm text-muted-foreground">A carregar...</p>
       ) : subjects.length === 0 ? (

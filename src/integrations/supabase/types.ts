@@ -72,25 +72,43 @@ export type Database = {
       }
       courses: {
         Row: {
+          code: string | null
           created_at: string
           created_by: string | null
+          department_id: string | null
           description: string | null
+          duration_years: number
           id: string
+          institution_id: string | null
           name: string
+          regime: string
+          total_credits: number
         }
         Insert: {
+          code?: string | null
           created_at?: string
           created_by?: string | null
+          department_id?: string | null
           description?: string | null
+          duration_years?: number
           id?: string
+          institution_id?: string | null
           name: string
+          regime?: string
+          total_credits?: number
         }
         Update: {
+          code?: string | null
           created_at?: string
           created_by?: string | null
+          department_id?: string | null
           description?: string | null
+          duration_years?: number
           id?: string
+          institution_id?: string | null
           name?: string
+          regime?: string
+          total_credits?: number
         }
         Relationships: []
       }
@@ -657,28 +675,37 @@ export type Database = {
       }
       subjects: {
         Row: {
+          code: string | null
           course_id: string | null
           created_at: string
+          credits: number
           description: string | null
           id: string
           name: string
           professor_id: string | null
+          workload_hours: number
         }
         Insert: {
+          code?: string | null
           course_id?: string | null
           created_at?: string
+          credits?: number
           description?: string | null
           id?: string
           name: string
           professor_id?: string | null
+          workload_hours?: number
         }
         Update: {
+          code?: string | null
           course_id?: string | null
           created_at?: string
+          credits?: number
           description?: string | null
           id?: string
           name?: string
           professor_id?: string | null
+          workload_hours?: number
         }
         Relationships: [
           {
@@ -799,6 +826,584 @@ export type Database = {
         }
         Relationships: []
       }
+      profiles: {
+        Row: {
+          id: string
+          full_name: string
+          email: string
+          avatar_url: string | null
+          reference_photo_url: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id: string
+          full_name: string
+          email: string
+          avatar_url?: string | null
+          reference_photo_url?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          full_name?: string
+          email?: string
+          avatar_url?: string | null
+          reference_photo_url?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      verificacoes_identidade: {
+        Row: {
+          id: string
+          estudante_id: string
+          data_verificacao: string
+          resultado: "correspondencia" | "nao_correspondencia" | "inconclusivo"
+          pontuacao_similaridade: number | null
+          limiar_aplicado: number
+          motivo: string | null
+          estado_revisao: "pendente" | "revista" | "encerrada"
+          revisto_por: string | null
+          data_revisao: string | null
+          notas_revisao: string | null
+          foto_capturada_url: string | null
+          foto_referencia_url: string | null
+          suspeita: boolean
+          nivel_alerta: "normal" | "atencao" | "critico"
+          ip_address: string | null
+          user_agent: string | null
+          metadados: Json | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          estudante_id: string
+          data_verificacao?: string
+          resultado: "correspondencia" | "nao_correspondencia" | "inconclusivo"
+          pontuacao_similaridade?: number | null
+          limiar_aplicado?: number
+          motivo?: string | null
+          estado_revisao?: "pendente" | "revista" | "encerrada"
+          revisto_por?: string | null
+          data_revisao?: string | null
+          notas_revisao?: string | null
+          foto_capturada_url?: string | null
+          foto_referencia_url?: string | null
+          suspeita?: boolean
+          nivel_alerta?: "normal" | "atencao" | "critico"
+          ip_address?: string | null
+          user_agent?: string | null
+          metadados?: Json | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          estudante_id?: string
+          data_verificacao?: string
+          resultado?: "correspondencia" | "nao_correspondencia" | "inconclusivo"
+          pontuacao_similaridade?: number | null
+          limiar_aplicado?: number
+          motivo?: string | null
+          estado_revisao?: "pendente" | "revista" | "encerrada"
+          revisto_por?: string | null
+          data_revisao?: string | null
+          notas_revisao?: string | null
+          foto_capturada_url?: string | null
+          foto_referencia_url?: string | null
+          suspeita?: boolean
+          nivel_alerta?: "normal" | "atencao" | "critico"
+          ip_address?: string | null
+          user_agent?: string | null
+          metadados?: Json | null
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "verificacoes_identidade_estudante_id_fkey"
+            columns: ["estudante_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      institutions: {
+        Row: {
+          id: string
+          name: string
+          code: string
+          active: boolean
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          name: string
+          code: string
+          active?: boolean
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          name?: string
+          code?: string
+          active?: boolean
+          created_at?: string
+        }
+        Relationships: []
+      }
+      departments: {
+        Row: {
+          id: string
+          institution_id: string | null
+          name: string
+          code: string | null
+          description: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          institution_id?: string | null
+          name: string
+          code?: string | null
+          description?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          institution_id?: string | null
+          name?: string
+          code?: string | null
+          description?: string | null
+          created_at?: string
+        }
+        Relationships: []
+      }
+      academic_periods: {
+        Row: {
+          id: string
+          institution_id: string | null
+          name: string
+          code: string
+          regime: string
+          start_date: string | null
+          end_date: string | null
+          status: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          institution_id?: string | null
+          name: string
+          code: string
+          regime?: string
+          start_date?: string | null
+          end_date?: string | null
+          status?: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          institution_id?: string | null
+          name?: string
+          code?: string
+          regime?: string
+          start_date?: string | null
+          end_date?: string | null
+          status?: string
+          created_at?: string
+        }
+        Relationships: []
+      }
+      curriculum_plans: {
+        Row: {
+          id: string
+          course_id: string
+          version: string
+          name: string
+          regime: string
+          total_years: number
+          is_active: boolean
+          effective_from: string | null
+          created_by: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          course_id: string
+          version?: string
+          name: string
+          regime?: string
+          total_years?: number
+          is_active?: boolean
+          effective_from?: string | null
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          course_id: string
+          version?: string
+          name?: string
+          regime?: string
+          total_years?: number
+          is_active?: boolean
+          effective_from?: string | null
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      curriculum_subjects: {
+        Row: {
+          id: string
+          curriculum_plan_id: string
+          subject_id: string
+          curricular_year: number
+          semester: number
+          is_mandatory: boolean
+          credits: number
+          order_index: number
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          curriculum_plan_id: string
+          subject_id: string
+          curricular_year: number
+          semester?: number
+          is_mandatory?: boolean
+          credits?: number
+          order_index?: number
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          curriculum_plan_id?: string
+          subject_id?: string
+          curricular_year?: number
+          semester?: number
+          is_mandatory?: boolean
+          credits?: number
+          order_index?: number
+          created_at?: string
+        }
+        Relationships: []
+      }
+      subject_prerequisites: {
+        Row: {
+          id: string
+          curriculum_plan_id: string
+          subject_id: string
+          prerequisite_subject_id: string
+          requirement_type: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          curriculum_plan_id: string
+          subject_id: string
+          prerequisite_subject_id: string
+          requirement_type?: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          curriculum_plan_id?: string
+          subject_id?: string
+          prerequisite_subject_id?: string
+          requirement_type?: string
+          created_at?: string
+        }
+        Relationships: []
+      }
+      academic_rules: {
+        Row: {
+          id: string
+          institution_id: string | null
+          course_id: string | null
+          name: string
+          max_carryover_subjects: number
+          min_passing_grade: number
+          min_progression_average: number
+          min_yearly_approval_rate: number
+          allow_carryover: boolean
+          block_next_year_if_mandatory_failed: boolean
+          enforce_prerequisites: boolean
+          max_retake_attempts: number
+          require_all_mandatory_for_graduation: boolean
+          min_graduation_average: number
+          auto_enroll_carryovers: boolean
+          is_active: boolean
+          created_by: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          institution_id?: string | null
+          course_id?: string | null
+          name?: string
+          max_carryover_subjects?: number
+          min_passing_grade?: number
+          min_progression_average?: number
+          min_yearly_approval_rate?: number
+          allow_carryover?: boolean
+          block_next_year_if_mandatory_failed?: boolean
+          enforce_prerequisites?: boolean
+          max_retake_attempts?: number
+          require_all_mandatory_for_graduation?: boolean
+          min_graduation_average?: number
+          auto_enroll_carryovers?: boolean
+          is_active?: boolean
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          institution_id?: string | null
+          course_id?: string | null
+          name?: string
+          max_carryover_subjects?: number
+          min_passing_grade?: number
+          min_progression_average?: number
+          min_yearly_approval_rate?: number
+          allow_carryover?: boolean
+          block_next_year_if_mandatory_failed?: boolean
+          enforce_prerequisites?: boolean
+          max_retake_attempts?: number
+          require_all_mandatory_for_graduation?: boolean
+          min_graduation_average?: number
+          auto_enroll_carryovers?: boolean
+          is_active?: boolean
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      student_course_matriculations: {
+        Row: {
+          id: string
+          student_id: string
+          course_id: string
+          curriculum_plan_id: string | null
+          academic_period_id: string | null
+          current_year: number
+          status: string
+          enrolled_at: string
+          completed_at: string | null
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          student_id: string
+          course_id: string
+          curriculum_plan_id?: string | null
+          academic_period_id?: string | null
+          current_year?: number
+          status?: string
+          enrolled_at?: string
+          completed_at?: string | null
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          student_id?: string
+          course_id?: string
+          curriculum_plan_id?: string | null
+          academic_period_id?: string | null
+          current_year?: number
+          status?: string
+          enrolled_at?: string
+          completed_at?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      student_subject_records: {
+        Row: {
+          id: string
+          matriculation_id: string
+          student_id: string
+          course_id: string
+          subject_id: string
+          curriculum_plan_id: string | null
+          academic_period_id: string | null
+          period_label: string
+          curricular_year: number
+          enrollment_type: string
+          status: string
+          attempt_number: number
+          final_grade: number | null
+          frequency_score: number | null
+          exam_score: number | null
+          retake_score: number | null
+          is_mandatory: boolean
+          credits: number
+          enrolled_at: string
+          completed_at: string | null
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          matriculation_id: string
+          student_id: string
+          course_id: string
+          subject_id: string
+          curriculum_plan_id?: string | null
+          academic_period_id?: string | null
+          period_label?: string
+          curricular_year?: number
+          enrollment_type?: string
+          status?: string
+          attempt_number?: number
+          final_grade?: number | null
+          frequency_score?: number | null
+          exam_score?: number | null
+          retake_score?: number | null
+          is_mandatory?: boolean
+          credits?: number
+          enrolled_at?: string
+          completed_at?: string | null
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          matriculation_id?: string
+          student_id?: string
+          course_id?: string
+          subject_id?: string
+          curriculum_plan_id?: string | null
+          academic_period_id?: string | null
+          period_label?: string
+          curricular_year?: number
+          enrollment_type?: string
+          status?: string
+          attempt_number?: number
+          final_grade?: number | null
+          frequency_score?: number | null
+          exam_score?: number | null
+          retake_score?: number | null
+          is_mandatory?: boolean
+          credits?: number
+          enrolled_at?: string
+          completed_at?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      academic_progressions: {
+        Row: {
+          id: string
+          matriculation_id: string
+          student_id: string
+          course_id: string
+          from_year: number
+          to_year: number
+          academic_period_from: string | null
+          academic_period_to: string | null
+          decision: string
+          average_grade: number
+          approved_subjects_count: number
+          failed_subjects_count: number
+          carryover_subject_ids: Json
+          rule_snapshot: Json
+          reasons: Json
+          processed_by: string | null
+          processed_at: string
+        }
+        Insert: {
+          id?: string
+          matriculation_id: string
+          student_id: string
+          course_id: string
+          from_year: number
+          to_year: number
+          academic_period_from?: string | null
+          academic_period_to?: string | null
+          decision: string
+          average_grade?: number
+          approved_subjects_count?: number
+          failed_subjects_count?: number
+          carryover_subject_ids?: Json
+          rule_snapshot?: Json
+          reasons?: Json
+          processed_by?: string | null
+          processed_at?: string
+        }
+        Update: {
+          id?: string
+          matriculation_id?: string
+          student_id?: string
+          course_id?: string
+          from_year?: number
+          to_year?: number
+          academic_period_from?: string | null
+          academic_period_to?: string | null
+          decision?: string
+          average_grade?: number
+          approved_subjects_count?: number
+          failed_subjects_count?: number
+          carryover_subject_ids?: Json
+          rule_snapshot?: Json
+          reasons?: Json
+          processed_by?: string | null
+          processed_at?: string
+        }
+        Relationships: []
+      }
+      grades: {
+        Row: {
+          id: string
+          student_id: string
+          subject_id: string
+          test1_score: number
+          test2_score: number
+          fieldwork_score: number
+          frequency_score: number
+          exam_score: number
+          retake_score: number
+          final_score: number
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          student_id: string
+          subject_id: string
+          test1_score?: number
+          test2_score?: number
+          fieldwork_score?: number
+          frequency_score?: number
+          exam_score?: number
+          retake_score?: number
+          final_score?: number
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          student_id?: string
+          subject_id?: string
+          test1_score?: number
+          test2_score?: number
+          fieldwork_score?: number
+          frequency_score?: number
+          exam_score?: number
+          retake_score?: number
+          final_score?: number
+          status?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -827,116 +1432,116 @@ type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">]
 
 export type Tables<
   DefaultSchemaTableNameOrOptions extends
-    | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
-    | { schema: keyof DatabaseWithoutInternals },
+  | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
+  | { schema: keyof DatabaseWithoutInternals },
   TableName extends DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
-    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
-        DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
-    : never = never,
+  ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+    DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
+  : never = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
   ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
-      DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
+    DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
       Row: infer R
     }
-    ? R
-    : never
+  ? R
+  : never
   : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] &
-        DefaultSchema["Views"])
-    ? (DefaultSchema["Tables"] &
-        DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
-        Row: infer R
-      }
-      ? R
-      : never
-    : never
+    DefaultSchema["Views"])
+  ? (DefaultSchema["Tables"] &
+    DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
+      Row: infer R
+    }
+  ? R
+  : never
+  : never
 
 export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
-    | keyof DefaultSchema["Tables"]
-    | { schema: keyof DatabaseWithoutInternals },
+  | keyof DefaultSchema["Tables"]
+  | { schema: keyof DatabaseWithoutInternals },
   TableName extends DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+  ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+  : never = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
   ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
-      Insert: infer I
-    }
-    ? I
-    : never
+    Insert: infer I
+  }
+  ? I
+  : never
   : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
-    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
-        Insert: infer I
-      }
-      ? I
-      : never
-    : never
+  ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+    Insert: infer I
+  }
+  ? I
+  : never
+  : never
 
 export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
-    | keyof DefaultSchema["Tables"]
-    | { schema: keyof DatabaseWithoutInternals },
+  | keyof DefaultSchema["Tables"]
+  | { schema: keyof DatabaseWithoutInternals },
   TableName extends DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+  ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+  : never = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
   ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
-      Update: infer U
-    }
-    ? U
-    : never
+    Update: infer U
+  }
+  ? U
+  : never
   : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
-    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
-        Update: infer U
-      }
-      ? U
-      : never
-    : never
+  ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+    Update: infer U
+  }
+  ? U
+  : never
+  : never
 
 export type Enums<
   DefaultSchemaEnumNameOrOptions extends
-    | keyof DefaultSchema["Enums"]
-    | { schema: keyof DatabaseWithoutInternals },
+  | keyof DefaultSchema["Enums"]
+  | { schema: keyof DatabaseWithoutInternals },
   EnumName extends DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never = never,
+  ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
+  : never = never,
 > = DefaultSchemaEnumNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
   ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
   : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
-    ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
-    : never
+  ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
+  : never
 
 export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
-    | keyof DefaultSchema["CompositeTypes"]
-    | { schema: keyof DatabaseWithoutInternals },
+  | keyof DefaultSchema["CompositeTypes"]
+  | { schema: keyof DatabaseWithoutInternals },
   CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
-    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never = never,
+  ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
+  : never = never,
 > = PublicCompositeTypeNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
   ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
   : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
-    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
-    : never
+  ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
+  : never
 
 export const Constants = {
   public: {

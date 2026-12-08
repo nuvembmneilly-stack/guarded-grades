@@ -11,23 +11,40 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
+import { getEffectiveAcademicRules } from "@/lib/curriculumEngine";
+import { fetchAcademicRules, syncStudentGradesToCurriculum } from "@/lib/curriculumService";
 import { Save, Calculator } from "lucide-react";
 
 export default function ProfessorGrades() {
-  const { user } = useAuth();
+  const { user, roles } = useAuth();
+  const isAdmin = roles.includes("admin");
   const { toast } = useToast();
   const qc = useQueryClient();
   const [selectedSubject, setSelectedSubject] = useState<string>("");
   const [editingGrades, setEditingGrades] = useState<Record<string, any>>({});
 
   const { data: subjects = [] } = useQuery({
-    queryKey: ["prof-subjects-grades", user?.id],
+    queryKey: ["prof-subjects-grades", user?.id, isAdmin],
     queryFn: async () => {
-      const { data } = await (supabase as any).from("subjects").select("id, name").eq("professor_id", user!.id);
+      let query = (supabase as any).from("subjects").select("id, name, course_id");
+      if (!isAdmin) {
+        query = query.eq("professor_id", user!.id);
+      }
+      const { data } = await query.order("name");
       return data || [];
     },
     enabled: !!user,
   });
+
+  const { data: allRules = [] } = useQuery({
+    queryKey: ["prof-academic-rules"],
+    queryFn: fetchAcademicRules,
+    enabled: !!user,
+  });
+
+  const selectedCourseId = (subjects as any[]).find((s) => s.id === selectedSubject)?.course_id || null;
+  const effectiveRules = getEffectiveAcademicRules(allRules, selectedCourseId);
+  const minPassingGrade = effectiveRules.min_passing_grade;
 
   const { data: students = [], isLoading } = useQuery({
     queryKey: ["prof-grades-students", selectedSubject],
@@ -114,7 +131,7 @@ export default function ProfessorGrades() {
           examScore,
           retakeScore,
           finalScore,
-          passed: finalScore >= 10,
+          passed: finalScore >= minPassingGrade,
           gradeId: grade.id,
         };
       });
@@ -147,9 +164,13 @@ export default function ProfessorGrades() {
         exam_score: examScore,
         retake_score: retakeScore,
         final_score: finalScore,
-        status: finalScore >= 10 ? "approved" : "failed",
+        status: finalScore >= minPassingGrade ? "approved" : "failed",
         updated_at: new Date().toISOString(),
       }, { onConflict: "student_id,subject_id" });
+
+      if (selectedCourseId) {
+        await syncStudentGradesToCurriculum(studentId, selectedCourseId).catch(() => undefined);
+      }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["prof-grades-students"] });
@@ -190,7 +211,7 @@ export default function ProfessorGrades() {
             <span>•</span>
             <span><strong>Nota Final</strong> = Frequência × 40% + Exame × 60%</span>
             <span>•</span>
-            <span><strong>Aprovação</strong> ≥ 10 valores</span>
+            <span><strong>Aprovação</strong> ≥ {minPassingGrade} valores</span>
           </div>
 
           <Card>
@@ -203,10 +224,10 @@ export default function ProfessorGrades() {
                       <th className="text-center p-3 text-xs font-medium text-muted-foreground">T1 /20</th>
                       <th className="text-center p-3 text-xs font-medium text-muted-foreground">T2 /20</th>
                       <th className="text-center p-3 text-xs font-medium text-muted-foreground">T3 /20</th>
-                      <th className="text-center p-3 text-xs font-medium text-muted-foreground bg-blue-50">Freq.</th>
+                      <th className="text-center p-3 text-xs font-medium text-primary bg-primary/10">Freq.</th>
                       <th className="text-center p-3 text-xs font-medium text-muted-foreground">Exame /20</th>
                       <th className="text-center p-3 text-xs font-medium text-muted-foreground">Recorr. /20</th>
-                      <th className="text-center p-3 text-xs font-medium text-muted-foreground bg-green-50">Final /20</th>
+                      <th className="text-center p-3 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-500/10">Final /20</th>
                       <th className="text-center p-3 text-xs font-medium text-muted-foreground">Estado</th>
                       <th className="text-center p-3 text-xs font-medium text-muted-foreground">💾</th>
                     </tr>
@@ -222,7 +243,7 @@ export default function ProfessorGrades() {
                       const freq = parseFloat(((t1 + t2 + t3) / 3).toFixed(2));
                       const effectiveExam = retakeScore > 0 ? retakeScore : examScore;
                       const final = parseFloat((freq * 0.4 + effectiveExam * 0.6).toFixed(2));
-                      const passed = final >= 10;
+                      const passed = final >= minPassingGrade;
                       const initials = s.studentName.split(" ").map((n: string) => n[0]).join("").slice(0, 2);
 
                       return (
@@ -245,8 +266,8 @@ export default function ProfessorGrades() {
                                 className="w-16 text-center text-xs h-8" />
                             </td>
                           ))}
-                          <td className="p-3 text-center bg-blue-50">
-                            <span className="text-sm font-bold text-blue-700">{freq}</span>
+                          <td className="p-3 text-center bg-primary/10">
+                            <span className="text-sm font-bold text-primary">{freq}</span>
                           </td>
                           {[
                             { field: "examScore", value: examScore },
@@ -259,12 +280,12 @@ export default function ProfessorGrades() {
                                 className="w-16 text-center text-xs h-8" />
                             </td>
                           ))}
-                          <td className="p-3 text-center bg-green-50">
-                            <span className={`text-sm font-bold ${passed ? "text-green-700" : "text-red-600"}`}>{final}</span>
+                          <td className="p-3 text-center bg-emerald-500/10">
+                            <span className={`text-sm font-bold ${passed ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}`}>{final}</span>
                           </td>
                           <td className="p-3 text-center">
                             {passed ? (
-                              <Badge className="bg-green-100 text-green-700 border-0 text-[10px]">✅ Aprovado</Badge>
+                              <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-0 text-[10px]">✅ Aprovado</Badge>
                             ) : (
                               <Badge variant="destructive" className="text-[10px]">❌ Reprovado</Badge>
                             )}
