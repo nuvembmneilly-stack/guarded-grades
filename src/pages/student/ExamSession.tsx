@@ -164,7 +164,7 @@ export default function ExamSession() {
           
           ctx.fillStyle = "#ffffff";
           ctx.font = "bold 18px sans-serif";
-          ctx.fillText("📷 MONITORIZAÇÃO EM TEMPO REAL (SIMULAÇÃO)", 110, 45);
+          ctx.fillText("MONITORIZAÇÃO EM TEMPO REAL (SIMULAÇÃO)", 110, 45);
           ctx.fillStyle = "#4ade80";
           ctx.font = "14px monospace";
           ctx.fillText(`REC: ${timeStr} | MOVIMENTO: ACTIVO`, 170, 75);
@@ -360,10 +360,10 @@ export default function ExamSession() {
       setLastPhotoTime(timestamp);
       setPhotoStatus("saved");
       if (force || reason?.includes("manual")) {
-        toast({ title: "📸 Foto Capturada", description: `Foto #${nextCount} registada com sucesso!` });
+        toast({ title: "Foto Capturada", description: `Foto #${nextCount} registada com sucesso!` });
       }
       window.setTimeout(() => setPhotoStatus("idle"), 2200);
-      console.log(`📷 Foto registada às ${timestamp} (${reason || "evento"})`);
+      console.log(`Foto registada às ${timestamp} (${reason || "evento"})`);
     } catch (e) {
       console.error("Erro ao capturar foto:", e);
       setPhotoStatus("idle");
@@ -462,9 +462,9 @@ export default function ExamSession() {
       if (action.shouldTerminate) {
         setTerminated(true);
         stopWebcam();
-        toast({ title: "⚠️ Avaliação encerrada", description: action.message, variant: "destructive" });
+        toast({ title: "Avaliação encerrada", description: action.message, variant: "destructive" });
       } else {
-        toast({ title: `⚠️ ${action.message}`, description: "Saída da aba detectada!", variant: "destructive" });
+        toast({ title: action.message, description: "Saída da aba detectada!", variant: "destructive" });
       }
 
       (supabase as any).from("activity_logs").insert({
@@ -516,7 +516,7 @@ export default function ExamSession() {
         "tentativa_copia",
         "Tentativa de copiar texto do exame detetada"
       );
-      toast({ title: "⚠️ Ação bloqueada", description: "Tentativa de cópia registada no relatório de segurança.", variant: "destructive" });
+      toast({ title: "Ação bloqueada", description: "Tentativa de cópia registada no relatório de segurança.", variant: "destructive" });
     };
 
     const handlePaste = (e: Event) => {
@@ -527,7 +527,7 @@ export default function ExamSession() {
         "tentativa_cola",
         "Tentativa de colar texto externo na prova detetada"
       );
-      toast({ title: "⚠️ Ação bloqueada", description: "Tentativa de colagem registada no relatório de segurança.", variant: "destructive" });
+      toast({ title: "Ação bloqueada", description: "Tentativa de colagem registada no relatório de segurança.", variant: "destructive" });
     };
 
     const blockKeys = (e: KeyboardEvent) => {
@@ -551,7 +551,7 @@ export default function ExamSession() {
           "sessao_anormal",
           `Tentativa de inspecionar elementos/DevTools (${e.key})`
         );
-        toast({ title: "⚠️ Alteração de sessão", description: "Atalho indevido registado.", variant: "destructive" });
+        toast({ title: "Alteração de sessão", description: "Atalho indevido registado.", variant: "destructive" });
       }
     };
 
@@ -669,7 +669,7 @@ export default function ExamSession() {
     if (isFieldwork) {
       const finalUrl = submissionUrl || (submissionFile ? await uploadStudentSubmission(submissionFile) : null);
       if (!finalUrl) {
-        toast({ title: "📄 PDF obrigatório", description: "Seleciona e submete um PDF para concluir o trabalho de campo.", variant: "destructive" });
+        toast({ title: "PDF obrigatório", description: "Seleciona e submete um PDF para concluir o trabalho de campo.", variant: "destructive" });
         return;
       }
       await (supabase as any).from("exam_results").upsert({
@@ -682,7 +682,7 @@ export default function ExamSession() {
       }, { onConflict: "student_id,test_id" });
       stopWebcam();
       setSubmitted(true);
-      toast({ title: "✅ Trabalho submetido!", description: "O teu PDF foi enviado com sucesso." });
+      toast({ title: "Trabalho submetido!", description: "O teu PDF foi enviado com sucesso." });
       return;
     }
 
@@ -703,7 +703,7 @@ export default function ExamSession() {
     }, { onConflict: "student_id,test_id" });
     stopWebcam();
     setSubmitted(true);
-    toast({ title: "✅ Teste submetido!", description: `Resultado: ${score}/${maxScore}` });
+    toast({ title: "Teste submetido!", description: `Resultado: ${score}/${maxScore}` });
   };
 
   // ===== ECRÃ DE VERIFICAÇÃO DA CÂMERA =====
@@ -763,7 +763,7 @@ export default function ExamSession() {
                   </Button>
                   <div className="absolute inset-x-3 bottom-3 rounded-xl bg-black/70 px-3 py-2 text-center text-xs font-medium text-white flex items-center justify-between">
                     <span>{cameraMessage || "Câmera pronta para iniciar"}</span>
-                    <span className="text-[10px] text-emerald-300 font-mono">📸 {photoCount} foto(s)</span>
+                    <span className="text-[10px] text-emerald-300 font-mono">{photoCount} foto(s)</span>
                   </div>
                 </>
               ) : cameraStatus === "denied" ? (
@@ -860,7 +860,7 @@ export default function ExamSession() {
         <div className="fixed inset-0 z-50 bg-red-600/90 flex items-center justify-center">
           <div className="text-center text-white">
             <AlertTriangle className="h-20 w-20 mx-auto mb-4 animate-bounce" />
-            <h2 className="text-3xl font-bold mb-2">⚠️ Aviso de Fraude!</h2>
+            <h2 className="text-3xl font-bold mb-2">Aviso de Fraude</h2>
             <p className="text-xl">Saída da aba detectada! {tabSwitches}/3</p>
           </div>
         </div>
@@ -880,14 +880,14 @@ export default function ExamSession() {
               <span className="text-[10px] text-white">
                 {cameraReady ? (lastPhotoTime ? `Foto às ${lastPhotoTime}` : "Câmera ativa") : "Câmera indisponível"}
               </span>
-              <span className="text-[9px] text-emerald-300 bg-black/30 rounded px-1.5 py-0.5">⚡ {motionLevel}%</span>
+              <span className="text-[9px] text-emerald-300 bg-black/30 rounded px-1.5 py-0.5">{motionLevel}%</span>
             </div>
           )}
           <Badge className={`text-[10px] ${photoStatus === "saved" ? "bg-emerald-500/20 text-emerald-200" : photoStatus === "capturing" ? "bg-amber-500/20 text-amber-200" : "bg-white/15 text-white"}`}>
-            {photoStatus === "saved" ? "📸 Capturada" : photoStatus === "capturing" ? "📸 A guardar..." : `📷 ${photoCount} foto(s)`}
+            {photoStatus === "saved" ? "Capturada" : photoStatus === "capturing" ? "A guardar..." : `${photoCount} foto(s)`}
           </Badge>
           {tabSwitches > 0 && (
-            <Badge variant="destructive" className="text-[10px]">⚠️ {tabSwitches}/3</Badge>
+            <Badge variant="destructive" className="text-[10px]">{tabSwitches}/3</Badge>
           )}
           <div className="flex items-center gap-1">
             <Clock className="h-4 w-4" />
@@ -919,18 +919,18 @@ export default function ExamSession() {
             </div>
             {/* Badge de movimento em tempo real */}
             <div className="absolute top-1.5 right-1.5 bg-black/75 rounded-full px-1.5 py-0.5 border border-white/10">
-              <span className="text-[8px] text-emerald-300 font-mono font-medium">⚡ {motionLevel}%</span>
+              <span className="text-[8px] text-emerald-300 font-mono font-medium">{motionLevel}%</span>
             </div>
             {/* Contador de fotos */}
             <div className="absolute bottom-1 right-1 bg-black/75 rounded px-1.5 py-0.5 border border-white/10">
-              <span className="text-[8px] text-emerald-300 font-medium">📸 {photoCount}</span>
+              <span className="text-[8px] text-emerald-300 font-medium">{photoCount} fotos</span>
             </div>
             {/* Estado de movimento e Face Match */}
             <div className="absolute bottom-1 left-1 bg-black/80 rounded px-1.5 py-0.5 border border-white/10 flex items-center gap-1">
               <span className={`text-[8px] font-medium ${motionLevel > 35 ? "text-amber-300" : "text-slate-300"}`}>{motionText}</span>
               {faceMatchScore !== null && (
                 <span className={`text-[8px] font-bold ml-1 border-l border-white/20 pl-1 ${faceMatchStatus === "matched" ? "text-emerald-300" : faceMatchStatus === "warning" ? "text-amber-300" : "text-red-400"}`}>
-                  🎯 {faceMatchScore}%
+                  {faceMatchScore}%
                 </span>
               )}
             </div>

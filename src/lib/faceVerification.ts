@@ -63,10 +63,10 @@ const CDN_MODEL_FALLBACKS = [
 function isTestRuntime(): boolean {
   try {
     if (typeof import.meta !== "undefined" && (import.meta as any).env?.MODE === "test") return true;
-  } catch {}
+  } catch { }
   try {
     if (typeof process !== "undefined" && process.env?.VITEST) return true;
-  } catch {}
+  } catch { }
   return false;
 }
 
@@ -74,25 +74,59 @@ function isTestRuntime(): boolean {
  * Garante que o face-api e o TensorFlow.js usam uma referência vinculada de `fetch`,
  * evitando erros de contexto (`Illegal invocation`) ou argumentos extra em browsers.
  */
-function ensureSafeFaceApiFetch(): void {
-  if (typeof globalThis.fetch !== "function") return;
-
-  const safeFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    return globalThis.fetch.call(globalThis, input, init);
+function createFaceApiCanvasElement(): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  const originalGetContext = canvas.getContext.bind(canvas);
+  (canvas as any).getContext = (type: string, options?: any) => {
+    if (type === "2d") {
+      return originalGetContext("2d", { willReadFrequently: true, ...(options || {}) });
+    }
+    return originalGetContext(type as any, options);
   };
+  return canvas;
+}
+
+function ensureSafeFaceApiFetch(): void {
+  const safeFetch =
+    typeof globalThis.fetch === "function"
+      ? (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        return globalThis.fetch.call(globalThis, input, init);
+      }
+      : undefined;
 
   try {
-    if (typeof window !== "undefined" && (faceapi as any).env?.monkeyPatch) {
-      (faceapi as any).env.monkeyPatch({ fetch: safeFetch });
-    }
-  } catch {}
+    const faceEnv = (faceapi as any).env;
+    const currentEnv = faceEnv?.getEnv?.();
 
-  try {
-    const tfPlatform = (faceapi as any).tf?.env?.()?.platform;
-    if (tfPlatform && typeof tfPlatform.fetch === "function") {
-      tfPlatform.fetch = (input: RequestInfo | URL, init?: RequestInit) => safeFetch(input, init);
+    if (currentEnv) {
+      if (safeFetch) {
+        currentEnv.fetch = safeFetch;
+      }
+      if (typeof document !== "undefined") {
+        currentEnv.createCanvasElement = createFaceApiCanvasElement;
+        currentEnv.createImageElement = () => document.createElement("img");
+      }
+    } else if (typeof window !== "undefined" && faceEnv?.monkeyPatch) {
+      faceEnv.monkeyPatch({
+        ...(safeFetch ? { fetch: safeFetch } : {}),
+        ...(typeof document !== "undefined"
+          ? {
+            createCanvasElement: createFaceApiCanvasElement,
+            createImageElement: () => document.createElement("img"),
+          }
+          : {}),
+      });
     }
-  } catch {}
+  } catch { }
+
+  if (safeFetch) {
+    try {
+      const tfPlatform = (faceapi as any).tf?.env?.()?.platform;
+      if (tfPlatform && typeof tfPlatform.fetch === "function") {
+        tfPlatform.fetch = (input: RequestInfo | URL, init?: RequestInit) => safeFetch(input, init);
+      }
+    } catch { }
+  }
 }
 
 function buildCandidateModelUris(modelsUri: string): string[] {
@@ -181,7 +215,7 @@ async function ensureTfBackendReady(): Promise<void> {
     try {
       await tf.setBackend?.("cpu");
       await tf.ready?.();
-    } catch {}
+    } catch { }
   }
 }
 
@@ -259,11 +293,13 @@ function normalizeSameAppAssetUrl(src: string): string {
     const parsed = new URL(src, window.location.origin);
     if (
       (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") &&
-      (parsed.pathname.startsWith("/test-faces/") || parsed.pathname.startsWith("/models/"))
+      (parsed.pathname.startsWith("/test-faces/") ||
+        parsed.pathname.startsWith("/models/") ||
+        parsed.pathname.startsWith("/assets/"))
     ) {
       return `${window.location.origin}${parsed.pathname}${parsed.search}`;
     }
-  } catch {}
+  } catch { }
   return src;
 }
 
@@ -564,9 +600,9 @@ function validateLandmarkAndOcclusionIntegrity(
       const stdDev = Math.sqrt(varSum / totalPixels);
       const dynamicRange = maxLumVal - minLumVal;
 
-      // Superfícies sintéticas/máscaras opacas têm desvio padrão nulo ou extremamente baixo (stdDev < 4.5 e dynamicRange < 18).
-      // Rostos reais em webcams normais possuem variações naturais superiores a isso.
-      if (stdDev < 4.5 && dynamicRange < 18) {
+      // Superfícies sintéticas/máscaras opacas têm desvio padrão muito baixo (stdDev < 2.8 e dynamicRange < 10).
+      // Ajuste equilibrado para evitar falsos positivos em webcams reais com iluminação suave.
+      if (stdDev < 2.8 && dynamicRange < 10) {
         return {
           valid: false,
           reason: "Rosto com a região da boca e nariz tapada por máscara, tecido ou obstáculo.",
@@ -596,7 +632,7 @@ function validateLandmarkAndOcclusionIntegrity(
           if (lum < nMin) nMin = lum;
           if (lum > nMax) nMax = lum;
         }
-        if (nMax - nMin < 10) {
+        if (nMax - nMin < 6) {
           return {
             valid: false,
             reason: "Rosto com a região nasal tapada ou encoberta por máscara ou obstáculo.",
@@ -626,7 +662,7 @@ function prepareNormalizedCanvas(
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(rawW * scale));
     canvas.height = Math.max(1, Math.round(rawH * scale));
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return input;
     ctx.drawImage(input, 0, 0, canvas.width, canvas.height);
     return canvas;
@@ -650,15 +686,34 @@ async function extractNeuralFaceDescriptor(
 
   const normalizedInput = prepareNormalizedCanvas(input, 512);
 
-  // Deteção com SSD MobileNet v1 com timeout para nunca bloquear o navegador
-  const fullDetection = await withTimeout(
-    faceapi
-      .detectSingleFace(normalizedInput, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.35 }))
-      .withFaceLandmarks()
-      .withFaceDescriptor(),
-    15000,
-    "Tempo limite excedido ao analisar características faciais."
-  );
+  const runDetection = async () =>
+    withTimeout(
+      faceapi
+        .detectSingleFace(normalizedInput, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.35 }))
+        .withFaceLandmarks()
+        .withFaceDescriptor()
+        .run(),
+      15000,
+      "Tempo limite excedido ao analisar características faciais."
+    );
+
+  let fullDetection = await runDetection();
+
+  // Caso WebGL produza descritor inválido (NaN) em alguns controladores gráficos, repete em CPU
+  const hasInvalidDescriptor =
+    fullDetection?.descriptor &&
+    Array.from(fullDetection.descriptor).some((v) => Number.isNaN(v));
+
+  if (hasInvalidDescriptor) {
+    try {
+      const tf = (faceapi as any).tf;
+      if (tf && tf.getBackend?.() !== "cpu") {
+        await tf.setBackend?.("cpu");
+        await tf.ready?.();
+        fullDetection = await runDetection();
+      }
+    } catch { }
+  }
 
   if (!fullDetection) {
     return null;
@@ -690,13 +745,13 @@ async function extractNeuralFaceDescriptor(
  * - Sem valores mínimos forçados (pode atingir 0% para pessoas distintas).
  */
 export function calculateNeuralSimilarityScore(distance: number): number {
-  if (distance <= 0.55) {
-    // Interpolação linear precisa: dist 0.0 -> 100%, dist 0.55 -> 68%
-    const score = 100 - (distance / 0.55) * 32;
+  if (distance <= 0.60) {
+    // Interpolação linear precisa: dist 0.0 -> 100%, dist 0.60 -> 68%
+    const score = 100 - (distance / 0.60) * 32;
     return Math.max(68, Math.min(100, Math.round(score)));
   } else {
-    // Decrescimento estrito: dist 0.55 -> 68%, dist 1.10+ -> 0%
-    const excess = distance - 0.55;
+    // Decrescimento estrito: dist 0.60 -> 68%, dist 1.15+ -> 0%
+    const excess = distance - 0.60;
     const score = 68 - (excess / 0.55) * 68;
     return Math.max(0, Math.min(67, Math.round(score)));
   }
@@ -956,7 +1011,7 @@ export async function verifyStudentFaceLogin(
           : (extracted?.reason || quality.reason || "Rosto ausente ou não identificado"),
         tempo_processamento_ms: Date.now() - startTime,
       };
-    } catch {}
+    } catch { }
 
     return {
       resultado: "inconclusivo",
@@ -1116,7 +1171,7 @@ export async function verifyStudentFaceLogin(
             capturedExtracted.detection.descriptor
           );
           computedScore = calculateNeuralSimilarityScore(computedDist);
-        } catch {}
+        } catch { }
       }
 
       return {

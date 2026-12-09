@@ -634,7 +634,7 @@ export default function AdminStudents() {
                 <div className="flex flex-wrap gap-1.5">
                   {studentEnrollments.courses.map((c: any) => (
                     <Badge key={c.id} className="bg-primary/10 text-primary border-primary/20 text-xs py-1">
-                      🎓 {c.name}
+                      {c.name}
                     </Badge>
                   ))}
                 </div>

@@ -2,7 +2,7 @@ import {
   LayoutDashboard, BookOpen, Users, GraduationCap, FileText,
   Settings, BarChart3, Shield, Camera, ClipboardList,
   FolderOpen, MessageSquare, Upload, PenTool, Monitor,
-  Download, Play, Award, History, LogOut, ClipboardCheck, UserPlus, CalendarDays, ShieldCheck, Layers
+  Download, Play, Award, History, LogOut, ClipboardCheck, UserPlus, CalendarDays, ShieldCheck, Layers, Video, Bell
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -21,6 +21,8 @@ const adminItems = [
   { title: "Cursos", url: "/admin/courses", icon: BookOpen },
   { title: "Motor Curricular", url: "/admin/curriculum", icon: Layers },
   { title: "Disciplinas", url: "/admin/subjects", icon: FolderOpen },
+  { title: "Gestão de Aulas", url: "/admin/classes", icon: Video },
+  { title: "Calendário Académico", url: "/admin/calendar", icon: CalendarDays },
   { title: "Professores", url: "/admin/professors", icon: Users },
   { title: "Estudantes", url: "/admin/students", icon: GraduationCap },
   { title: "Exames", url: "/admin/exams", icon: ClipboardList },
@@ -28,12 +30,15 @@ const adminItems = [
   { title: "Logs de Acesso", url: "/admin/logs", icon: Shield },
   { title: "Verificação de Identidade", url: "/admin/verificacoes-identidade", icon: ShieldCheck },
   { title: "Fotos de Exames", url: "/admin/exam-photos", icon: Camera },
+  { title: "Notificações", url: "/notifications", icon: Bell },
   { title: "Configurações", url: "/admin/settings", icon: Settings },
 ];
 
 const professorItems = [
   { title: "Dashboard", url: "/professor", icon: LayoutDashboard },
   { title: "Disciplinas", url: "/professor/subjects", icon: BookOpen },
+  { title: "Gestão de Aulas", url: "/professor/classes", icon: Video },
+  { title: "Calendário Académico", url: "/professor/calendar", icon: CalendarDays },
   { title: "Módulos", url: "/professor/modules", icon: FolderOpen },
   { title: "Materiais", url: "/professor/materials", icon: Upload },
   { title: "Autoavaliações", url: "/professor/self-assessments", icon: ClipboardCheck },
@@ -42,6 +47,7 @@ const professorItems = [
   { title: "Fórum", url: "/professor/forum", icon: MessageSquare },
   { title: "Notas", url: "/professor/grades", icon: FileText },
   { title: "Monitoramento", url: "/professor/monitor", icon: Monitor },
+  { title: "Notificações", url: "/notifications", icon: Bell },
 ];
 
 const studentItems = [
@@ -49,14 +55,16 @@ const studentItems = [
   { title: "Inscrição", url: "/student/enroll", icon: UserPlus },
   { title: "Disciplinas", url: "/student/subjects", icon: BookOpen },
   { title: "Módulos", url: "/student/modules", icon: Download },
+  { title: "Próximas Aulas", url: "/student/upcoming-classes", icon: Video },
   { title: "Aulas", url: "/student/classes", icon: Play },
+  { title: "Calendário Académico", url: "/student/calendar", icon: CalendarDays },
   { title: "Autoavaliações", url: "/student/self-assessments", icon: ClipboardCheck },
   { title: "Fórum", url: "/student/forum", icon: MessageSquare },
   { title: "Testes", url: "/student/tests", icon: PenTool },
   { title: "Exames", url: "/student/exams", icon: ClipboardList },
   { title: "Resultados", url: "/student/results", icon: Award },
-  { title: "Calendário", url: "/student/calendar", icon: CalendarDays },
   { title: "Histórico", url: "/student/history", icon: History },
+  { title: "Notificações", url: "/notifications", icon: Bell },
 ];
 
 const itemsByRole = { admin: adminItems, professor: professorItems, student: studentItems };

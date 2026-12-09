@@ -215,7 +215,7 @@ export default function ProfessorMonitor() {
 
       await refetch();
       toast({
-        title: "🧪 Sessão de Demonstração Ativada!",
+        title: "Sessão de Demonstração Ativada!",
         description: "Apareceu o cartão do aluno em direto. Pode testar o botão 'Consultar Relatório'.",
       });
     } catch (e: any) {
@@ -280,7 +280,7 @@ export default function ProfessorMonitor() {
           <div className="space-y-1">
             <h4 className="text-sm font-semibold">Como funciona e como comprovar a monitorização:</h4>
             <p className="text-xs text-blue-800 leading-relaxed">
-              <strong>1. Em Tempo Real:</strong> Quando um aluno clica em "Iniciar Avaliação", o estado passa imediatamente para <strong>"🔴 Em progresso"</strong> com captura da foto da webcam.<br />
+              <strong>1. Em Tempo Real:</strong> Quando um aluno clica em "Iniciar Avaliação", o estado passa imediatamente para <strong>"Em progresso"</strong> com captura da foto da webcam.<br />
               <strong>2. Deteção Anti-Cola:</strong> Se o aluno trocar de aba ou janela, o contador de saídas sobe automaticamente (ex: <strong>1/3</strong>) e tira foto com registo de horário.<br />
               <strong>3. Parecer Pedagógico:</strong> Clique em <strong>"Consultar Relatório (Análise Humana)"</strong> em qualquer aluno para comparar a foto de perfil com as fotos da prova e emitir parecer (Aprovar ou Anular).
             </p>
@@ -378,8 +378,8 @@ export default function ProfessorMonitor() {
                             }
                             className="text-[9px]"
                           >
-                            {s.status === "in_progress" ? "🔴 Em progresso" :
-                             s.status === "completed" ? "✅ Concluído" : "⛔ Encerrado"}
+                            {s.status === "in_progress" ? "Em progresso" :
+                             s.status === "completed" ? "Concluído" : "Encerrado"}
                           </Badge>
                           {s.verdict && (
                             <Badge
@@ -391,8 +391,8 @@ export default function ProfessorMonitor() {
                                   : "bg-emerald-600 text-white"
                               }`}
                             >
-                              {s.verdict === "invalidated" ? "❌ Prova Anulada" :
-                               s.verdict === "requires_info" ? "⚠️ Requer Esclarecimento" : "✅ Aprovado"}
+                              {s.verdict === "invalidated" ? "Prova Anulada" :
+                               s.verdict === "requires_info" ? "Requer Esclarecimento" : "Aprovado"}
                             </Badge>
                           )}
                         </div>
@@ -427,7 +427,7 @@ export default function ProfessorMonitor() {
                               : "bg-emerald-100 text-emerald-800 border-emerald-300"
                           }`}
                         >
-                          🎯 {s.faceScore}% Match
+                          {s.faceScore}% Match
                         </Badge>
                       ) : (
                         <span className="text-[10px] text-muted-foreground">Sem fotos</span>
@@ -456,7 +456,7 @@ export default function ProfessorMonitor() {
                         })
                       }
                     >
-                      📊 Consultar Relatório (Análise Humana)
+                      Consultar Relatório (Análise Humana)
                     </Button>
                   </div>
                 </div>

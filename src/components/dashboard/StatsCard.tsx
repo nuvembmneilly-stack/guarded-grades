@@ -1,6 +1,6 @@
 import { ReactNode } from "react";
 import { motion } from "framer-motion";
-import { LucideIcon } from "lucide-react";
+import { ArrowUpRight, LucideIcon } from "lucide-react";
 
 interface StatsCardProps {
   title: string;
@@ -9,6 +9,7 @@ interface StatsCardProps {
   icon: LucideIcon;
   trend?: { value: number; positive: boolean };
   variant?: "default" | "primary" | "secondary" | "accent";
+  onClick?: () => void;
 }
 
 const variantClasses = {
@@ -25,18 +26,40 @@ const iconVariantClasses = {
   accent: "bg-accent/20 text-accent-foreground",
 };
 
-export function StatsCard({ title, value, subtitle, icon: Icon, trend, variant = "default" }: StatsCardProps) {
+export function StatsCard({ title, value, subtitle, icon: Icon, trend, variant = "default", onClick }: StatsCardProps) {
+  const interactiveProps = onClick
+    ? {
+        role: "button" as const,
+        tabIndex: 0,
+        onClick,
+        onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onClick();
+          }
+        },
+      }
+    : {};
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4 }}
-      className={`rounded-xl p-5 ${variantClasses[variant]}`}
+      {...interactiveProps}
+      className={`rounded-xl p-5 ${variantClasses[variant]} ${
+        onClick
+          ? "group cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          : ""
+      }`}
     >
       <div className="flex items-start justify-between">
         <div className="space-y-2">
-          <p className={`text-sm font-medium ${variant === "default" || variant === "accent" ? "text-muted-foreground" : "opacity-80"}`}>
+          <p className={`text-sm font-medium flex items-center gap-1 ${variant === "default" || variant === "accent" ? "text-muted-foreground" : "opacity-80"}`}>
             {title}
+            {onClick && (
+              <ArrowUpRight className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100 transition-opacity" />
+            )}
           </p>
           <p className="text-3xl font-heading font-bold">{value}</p>
           {subtitle && (

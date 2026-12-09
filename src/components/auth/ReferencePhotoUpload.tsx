@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Camera, Upload, CheckCircle2, User, ShieldCheck } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/contexts/AuthContext";
 
 interface ReferencePhotoUploadProps {
   userId: string;
@@ -18,14 +19,21 @@ export function ReferencePhotoUpload({
   onPhotoUpdated,
 }: ReferencePhotoUploadProps) {
   const { toast } = useToast();
+  const { user, refreshProfile } = useAuth();
   const [photoUrl, setPhotoUrl] = useState<string | null>(currentPhotoUrl || null);
   const [uploading, setUploading] = useState(false);
 
+  useEffect(() => {
+    setPhotoUrl(currentPhotoUrl || null);
+  }, [currentPhotoUrl]);
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
+      input.value = "";
       toast({
         title: "Arquivo inválido",
         description: "Seleciona um arquivo de imagem (JPG, PNG).",
@@ -57,22 +65,50 @@ export function ReferencePhotoUpload({
         });
       }
 
-      // Atualizar o perfil com a nova foto de referência
-      const { error: updateError } = await (supabase as any)
+      // Atualizar o perfil existente ou criar o registo se ainda não existir
+      const { data: updatedRows, error: updateError } = await (supabase as any)
         .from("profiles")
         .update({
           reference_photo_url: publicUrl,
           avatar_url: publicUrl,
         })
-        .eq("id", userId);
+        .eq("id", userId)
+        .select("id, reference_photo_url, avatar_url");
 
       if (updateError) throw updateError;
 
+      if (!updatedRows || updatedRows.length === 0) {
+        const fallbackName =
+          (user?.user_metadata?.full_name as string | undefined)?.trim() ||
+          user?.email?.split("@")[0] ||
+          "Utilizador";
+
+        const { data: upsertedProfile, error: upsertError } = await (supabase as any)
+          .from("profiles")
+          .upsert(
+            {
+              id: userId,
+              email: user?.email ?? null,
+              full_name: fallbackName,
+              reference_photo_url: publicUrl,
+              avatar_url: publicUrl,
+            },
+            { onConflict: "id" }
+          )
+          .select("id, reference_photo_url, avatar_url")
+          .single();
+
+        if (upsertError || !upsertedProfile) {
+          throw upsertError || new Error("Não foi possível persistir a foto de referência no perfil.");
+        }
+      }
+
       setPhotoUrl(publicUrl);
+      await refreshProfile();
       if (onPhotoUpdated) onPhotoUpdated(publicUrl);
 
       toast({
-        title: "✅ Foto de Referência Registada!",
+        title: "Foto de Referência Registada!",
         description: "A tua foto oficial para verificação facial foi atualizada com sucesso.",
       });
     } catch (err: any) {
@@ -83,6 +119,7 @@ export function ReferencePhotoUpload({
         variant: "destructive",
       });
     } finally {
+      input.value = "";
       setUploading(false);
     }
   };

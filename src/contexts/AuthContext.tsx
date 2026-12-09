@@ -24,7 +24,8 @@ interface AuthContextType {
   roles: AppRole[];
   loading: boolean;
   isFaciallyVerified: boolean;
-  setFacialVerificationVerified: (verified: boolean, verificationId?: string) => void;
+  setFacialVerificationVerified: (verified: boolean, verificationId?: string, userIdOverride?: string) => void;
+  refreshProfile: () => Promise<void>;
   signUp: (email: string, password: string, fullName: string, role: AppRole, courseId?: string) => Promise<{ error: any }>;
   adminCreateUser: (
     email: string,
@@ -49,12 +50,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const fetchProfile = async (userId: string) => {
-    const { data } = await (supabase as any)
+    const { data, error } = await (supabase as any)
       .from("profiles")
       .select("full_name, email, avatar_url, reference_photo_url")
       .eq("id", userId)
-      .single();
-    setProfile(data);
+      .maybeSingle();
+
+    if (error) {
+      const { data: fallback } = await supabase
+        .from("profiles")
+        .select("full_name, email, avatar_url")
+        .eq("id", userId)
+        .maybeSingle();
+      setProfile(fallback ? { ...fallback, reference_photo_url: null } : null);
+      return;
+    }
+
+    setProfile(data ?? null);
+  };
+
+  const refreshProfile = async () => {
+    if (!user?.id) return;
+    await fetchProfile(user.id);
   };
 
   const fetchRoles = async (userId: string) => {
@@ -79,13 +96,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const setFacialVerificationVerified = (verified: boolean, verificationId?: string) => {
+  const setFacialVerificationVerified = (verified: boolean, verificationId?: string, userIdOverride?: string) => {
     setIsFaciallyVerified(verified);
-    if (user) {
+    const targetUserId = userIdOverride || user?.id;
+    if (targetUserId) {
       if (verified) {
-        window.sessionStorage.setItem(`facial_verified_${user.id}`, verificationId || "verified");
+        window.sessionStorage.setItem(`facial_verified_${targetUserId}`, verificationId || "verified");
       } else {
-        window.sessionStorage.removeItem(`facial_verified_${user.id}`);
+        window.sessionStorage.removeItem(`facial_verified_${targetUserId}`);
       }
     }
   };
@@ -168,6 +186,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
     });
     if (!error && data.user) {
+      await (supabase as any)
+        .from("profiles")
+        .upsert(
+          {
+            id: data.user.id,
+            full_name: fullName,
+            email,
+          },
+          { onConflict: "id" }
+        );
+
       await supabase.from("user_roles").insert({
         user_id: data.user.id,
         role: role,
@@ -297,16 +326,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profilePatch.avatar_url = referencePhotoUrl;
     }
 
-    const { error: profUpdateErr } = await (profileWriter as any)
+    const { error: profUpsertErr } = await (profileWriter as any)
       .from("profiles")
-      .update(profilePatch)
-      .eq("id", newUserId);
+      .upsert({ id: newUserId, ...profilePatch }, { onConflict: "id" });
 
-    if (profUpdateErr) {
-      await (profileWriter as any)
+    if (profUpsertErr) {
+      await (supabase as any)
         .from("profiles")
-        .upsert({ id: newUserId, ...profilePatch })
-        .catch(() => undefined);
+        .upsert({ id: newUserId, ...profilePatch }, { onConflict: "id" });
     }
 
     // 4. Matricular em curso e respetivas disciplinas (para estudante) — usa Matrícula Inteligente quando existir plano curricular
@@ -403,6 +430,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loading,
         isFaciallyVerified,
         setFacialVerificationVerified,
+        refreshProfile,
         signUp,
         adminCreateUser,
         signIn,

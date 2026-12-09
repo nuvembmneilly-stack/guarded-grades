@@ -135,9 +135,9 @@ export default function ProfessorExams() {
   };
 
   const getExamTypeLabel = (type: string) => {
-    if (type === "retake") return "🔄 Recorrência";
-    if (type === "external") return "🌍 Externo";
-    return "📄 Normal";
+    if (type === "retake") return "Recorrência";
+    if (type === "external") return "Externo";
+    return "Normal";
   };
 
   const getExamTypeBadgeColor = (type: string) => {
@@ -305,21 +305,21 @@ export default function ProfessorExams() {
                     onClick={() => setExamType("exam")}
                     className={`p-3 rounded-lg border text-sm font-medium transition-colors ${examType === "exam" ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted"}`}
                   >
-                    📄 Normal
+                    Normal
                   </button>
                   <button
                     type="button"
                     onClick={() => setExamType("retake")}
                     className={`p-3 rounded-lg border text-sm font-medium transition-colors ${examType === "retake" ? "border-orange-500 bg-orange-50 text-orange-700" : "hover:bg-muted"}`}
                   >
-                    🔄 Recorrência
+                    Recorrência
                   </button>
                   <button
                     type="button"
                     onClick={() => setExamType("external")}
                     className={`p-3 rounded-lg border text-sm font-medium transition-colors ${examType === "external" ? "border-purple-500 bg-purple-50 text-purple-700" : "hover:bg-muted"}`}
                   >
-                    🌍 Externo
+                    Externo
                   </button>
                 </div>
 
@@ -435,7 +435,7 @@ export default function ProfessorExams() {
                           </div>
                           <div className="space-y-2">
                             <Label className="text-xs text-muted-foreground">
-                              Opções (clica no círculo verde para marcar a opção correta ✅)
+                              Opções (clica no círculo verde para marcar a opção correta)
                             </Label>
                             {q.options.map((o, oIndex) => (
                               <div key={oIndex} className="flex items-center gap-2">
@@ -506,7 +506,7 @@ export default function ProfessorExams() {
                     </p>
                     {e.start_date && (
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        📅 Início: {new Date(e.start_date).toLocaleString("pt-PT")}
+                        Início: {new Date(e.start_date).toLocaleString("pt-PT")}
                       </p>
                     )}
                   </div>

@@ -5,12 +5,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { Settings, Shield, Globe, Camera, Eye, Copy, Save, AlertTriangle, Clock, Palette } from "lucide-react";
+import { Settings, Shield, Globe, Camera, Eye, Copy, Save, AlertTriangle, Clock, Palette, Bell } from "lucide-react";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { usePlatformSettings } from "@/lib/platformSettings";
 import { ThemeSwitcher } from "@/components/theme/ThemeSwitcher";
+import { PushNotificationToggle } from "@/components/notifications/PushNotificationToggle";
 
 const fadeUp = (delay = 0) => ({
   initial: { opacity: 0, y: 20 },
@@ -213,6 +214,21 @@ export default function AdminSettings() {
           </Card>
         </motion.div>
       </div>
+
+      {/* Notificações Push */}
+      <motion.div {...fadeUp(0.15)} className="mt-6 max-w-5xl">
+        <Card className="shadow-card">
+          <CardHeader className="border-b pb-3">
+            <CardTitle className="font-heading text-base flex items-center gap-2">
+              <Bell className="h-5 w-5 text-primary" />
+              Notificações Push & Lembretes de Aulas
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-5">
+            <PushNotificationToggle />
+          </CardContent>
+        </Card>
+      </motion.div>
     </DashboardLayout>
   );
 }

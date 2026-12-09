@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import {
   CalendarDays, Plus, Filter, ChevronLeft, ChevronRight,
@@ -17,6 +18,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { fetchClassSessions } from "@/lib/classService";
+import { AcademicCalendarView } from "@/components/classes/AcademicCalendarView";
 
 interface CustomCalendarEvent {
   id: string;
@@ -54,6 +57,13 @@ export default function StudentCalendar() {
 
   const currentYear = currentDate.getFullYear();
   const currentMonth = currentDate.getMonth();
+
+  const { data: classSessions = [], isLoading: loadingClasses } = useQuery({
+    queryKey: ["student-calendar-classes", user?.id],
+    queryFn: fetchClassSessions,
+    enabled: !!user,
+    refetchInterval: 60000,
+  });
 
   // Buscar disciplinas inscritas
   const { data: subjects = [] } = useQuery({
@@ -234,7 +244,7 @@ export default function StudentCalendar() {
     <DashboardLayout role="student">
       <PageHeader
         title="Calendário Académico"
-        subtitle="Visualiza provas, prazos e organiza os teus eventos de estudo"
+        subtitle="Visualiza aulas (diário, semanal e mensal), provas e organiza os teus eventos (Africa/Maputo)"
         actions={
           <Dialog open={isAddEventOpen} onOpenChange={setIsAddEventOpen}>
             <DialogTrigger asChild>
@@ -279,11 +289,11 @@ export default function StudentCalendar() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="Estudo">📖 Estudo</SelectItem>
-                        <SelectItem value="Entrega">📤 Entrega</SelectItem>
-                        <SelectItem value="Revisão">🔄 Revisão</SelectItem>
-                        <SelectItem value="Lembrete">⏰ Lembrete</SelectItem>
-                        <SelectItem value="Outro">📌 Outro</SelectItem>
+                        <SelectItem value="Estudo">Estudo</SelectItem>
+                        <SelectItem value="Entrega">Entrega</SelectItem>
+                        <SelectItem value="Revisão">Revisão</SelectItem>
+                        <SelectItem value="Lembrete">Lembrete</SelectItem>
+                        <SelectItem value="Outro">Outro</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -329,6 +339,17 @@ export default function StudentCalendar() {
         }
       />
 
+      <Tabs defaultValue="classes" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="classes">Aulas Agendadas ({classSessions.length})</TabsTrigger>
+          <TabsTrigger value="exams_personal">Provas & Notas Pessoais</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="classes">
+          <AcademicCalendarView sessions={classSessions} isLoading={loadingClasses} />
+        </TabsContent>
+
+        <TabsContent value="exams_personal">
       {/* Barra de Filtro e Controles */}
       <Card className="mb-6 shadow-sm">
         <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4">
@@ -562,6 +583,8 @@ export default function StudentCalendar() {
           </CardContent>
         </Card>
       </div>
+        </TabsContent>
+      </Tabs>
     </DashboardLayout>
   );
 }

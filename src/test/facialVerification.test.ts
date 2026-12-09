@@ -1,3 +1,5 @@
+// @ts-ignore
+import * as faceapi from "@vladmandic/face-api/dist/face-api.esm.js";
 import { describe, it, expect } from "vitest";
 import {
   verifyStudentFaceLogin,
@@ -78,5 +80,10 @@ describe("Testes de Verificação Facial - UniOnline", () => {
     await expect(
       loadFaceApiModels("http://127.0.0.1:59999/models-inexistentes")
     ).rejects.toThrow(/Falha ao carregar modelos neurais/);
+
+    const env = (faceapi as any).env?.getEnv?.();
+    expect(env).toBeDefined();
+    expect(() => env.createCanvasElement()).not.toThrow();
+    expect(env.createCanvasElement()).toBeInstanceOf(HTMLCanvasElement);
   });
 });

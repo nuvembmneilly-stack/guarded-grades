@@ -83,7 +83,13 @@ export function FacialVerificationModal({
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setCameraState("unavailable");
-      setErrorMessage("O teu navegador não suporta captura de vídeo ou esta página não está em HTTPS.");
+      if (typeof window !== "undefined" && !window.isSecureContext) {
+        setErrorMessage(
+          `O navegador bloqueou a câmara porque "${window.location.origin}" está em HTTP não seguro. Acede por HTTPS ou por http://localhost${window.location.port ? `:${window.location.port}` : ""} para permitir o pedido de permissão da câmara.`
+        );
+      } else {
+        setErrorMessage("O teu navegador não suporta captura de vídeo ou esta página não está em HTTPS.");
+      }
       return;
     }
 
@@ -105,12 +111,18 @@ export function FacialVerificationModal({
 
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        videoRef.current.onloadedmetadata = () => {
-          videoRef.current?.play().catch(console.error);
+        if (videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0) {
+          videoRef.current.play().catch(console.error);
           setCameraState("ready");
-        };
+        } else {
+          videoRef.current.onloadedmetadata = () => {
+            videoRef.current?.play().catch(console.error);
+            setCameraState("ready");
+          };
+        }
       } else {
-        setCameraState("ready");
+        // Caso o Portal do Dialog ainda esteja a montar o <video>, aguardamos o useEffect anexar o stream
+        setCameraState("requesting");
       }
     } catch (err: any) {
       console.warn("Erro ao aceder à câmara:", err);
@@ -137,11 +149,36 @@ export function FacialVerificationModal({
 
   useEffect(() => {
     if (isOpen) {
+      setCapturedImage(null);
+      setVerificationResult(null);
+      setAttempts(0);
+      setShowAlternativeHelp(false);
+      setAlternativeRequested(false);
+      setIsVerifying(false);
+      setIsSubmittingToAdmin(false);
       loadFaceApiModels().catch((err) => {
         console.warn("Pré-carregamento dos modelos neurais em segundo plano:", err);
       });
     }
   }, [isOpen]);
+
+  // Garantir que o stream obtido é sempre ligado ao <video> mesmo quando o Portal do Dialog monta depois
+  useEffect(() => {
+    if (!isOpen || capturedImage) return;
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (video && stream && video.srcObject !== stream) {
+      video.srcObject = stream;
+      video.onloadedmetadata = () => {
+        video.play().catch(console.error);
+        setCameraState("ready");
+      };
+      if (video.readyState >= 2 && video.videoWidth > 0) {
+        video.play().catch(console.error);
+        setCameraState("ready");
+      }
+    }
+  }, [isOpen, capturedImage, cameraState]);
 
   useEffect(() => {
     if (isOpen && !capturedImage) {
@@ -209,7 +246,7 @@ export function FacialVerificationModal({
         if (adminRoles && adminRoles.length > 0) {
           const notifications = adminRoles.map((admin: any) => ({
             user_id: admin.user_id,
-            title: "📸 Nova Verificação Facial Pendente",
+            title: "Nova Verificação Facial Pendente",
             message: `O estudante ${studentName} submeteu foto e análise biométrica para validação (${motivo}).`,
             link: "/admin/identity-verifications",
             read: false,
@@ -317,27 +354,35 @@ export function FacialVerificationModal({
   };
 
   // Capturar frame da câmara
+  // Capturar foto da webcam (garante frame válido e nunca preto)
   const handleCapture = () => {
-    if (!videoRef.current) return;
     const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+      toast({
+        title: "Câmara ainda a inicializar",
+        description: "Aguarda um instante até a imagem da câmara aparecer e tenta novamente.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth || 640;
-    canvas.height = video.videoHeight || 480;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
     setCapturedImage(dataUrl);
     setCapturedHistory((prev) => [dataUrl, ...prev].slice(0, 5));
     stopCamera();
   };
 
-  // Tirar foto novamente
+  // Tirar foto novamente (o useEffect ao limpar capturedImage reinicia a câmara quando <video> montar)
   const handleRetake = () => {
     setCapturedImage(null);
     setVerificationResult(null);
-    startCamera();
   };
 
   // Submeter foto e análise neural diretamente ao Administrador e autorizar entrada
@@ -409,7 +454,7 @@ export function FacialVerificationModal({
       await notifyAdmins(currentResult.motivo || "Verificação de login submetida");
 
       toast({
-        title: "📸 Foto e Análise Enviadas ao Administrador",
+        title: "Foto e Análise Enviadas ao Administrador",
         description: "A tua fotografia e dados biométricos foram enviados para revisão. Acesso autorizado com validação pendente.",
       });
 
@@ -457,7 +502,7 @@ export function FacialVerificationModal({
 
       if (result.resultado === "correspondencia") {
         toast({
-          title: "✅ Identidade Verificada",
+          title: "Identidade Verificada",
           description: result.mensagem_usuario,
         });
         setTimeout(() => {
@@ -465,13 +510,13 @@ export function FacialVerificationModal({
         }, 1500);
       } else if (result.resultado === "nao_correspondencia") {
         toast({
-          title: "⚠️ Correspondência Não Confirmada",
+          title: "Correspondência Não Confirmada",
           description: result.mensagem_usuario,
           variant: "destructive",
         });
       } else {
         toast({
-          title: "ℹ️ Análise Inconclusiva",
+          title: "Análise Inconclusiva",
           description: result.mensagem_usuario,
         });
       }
@@ -495,7 +540,7 @@ export function FacialVerificationModal({
       };
       setVerificationResult(fallbackResult);
       toast({
-        title: "ℹ️ Verificação Inconclusiva",
+        title: "Verificação Inconclusiva",
         description: fallbackResult.mensagem_usuario,
       });
       await persistVerificationRecord(fallbackResult, capturedImage);
@@ -522,7 +567,10 @@ export function FacialVerificationModal({
         },
       };
 
-      await (supabase as any).from("verificacoes_identidade").insert(payload);
+      const { error } = await (supabase as any).from("verificacoes_identidade").insert(payload);
+      if (error) {
+        throw new Error(error.message || "Falha ao gravar pedido na base de dados.");
+      }
 
       setAlternativeRequested(true);
       toast({
@@ -763,7 +811,7 @@ export function FacialVerificationModal({
               {verificationResult.resultado !== "correspondencia" && (
                 <div className="mt-2 pt-2 border-t border-amber-500/20 text-xs text-amber-700 dark:text-amber-300 flex items-center justify-between">
                   <span>
-                    💡 Podes submeter esta fotografia para validação manual pelo administrador e entrar no portal.
+                    Podes submeter esta fotografia para validação manual pelo administrador e entrar no portal.
                   </span>
                 </div>
               )}

@@ -209,8 +209,8 @@ export default function StudentSubjects() {
                 </div>
                 <CardContent className="p-3 space-y-2">
                   <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span className="truncate max-w-[150px]">👨‍🏫 {s.professor}</span>
-                    <span>📚 {s.moduleCount} módulos</span>
+                    <span className="truncate max-w-[150px]">{s.professor}</span>
+                    <span>{s.moduleCount} módulos</span>
                   </div>
                   <div className="flex items-center justify-between pt-1">
                     <Badge variant={selectedSubjectId === s.id ? "default" : "secondary"} className="text-[10px]">
@@ -240,7 +240,7 @@ export default function StudentSubjects() {
                           {selectedSubject.courseName}
                         </Badge>
                         <Badge variant="outline" className="border-white/30 text-white text-[10px]">
-                          👨‍🏫 {selectedSubject.professor}
+                          {selectedSubject.professor}
                         </Badge>
                       </div>
                       <h3 className="text-2xl font-bold font-heading text-white">{selectedSubject.name}</h3>

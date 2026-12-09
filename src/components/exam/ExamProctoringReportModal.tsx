@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -25,6 +26,13 @@ import {
   Eye,
   Download,
   Info,
+  Users,
+  LogOut,
+  ArrowLeftRight,
+  Copy,
+  Clipboard,
+  Monitor,
+  Globe,
 } from "lucide-react";
 import {
   PROCTORING_EVENT_TYPES,
@@ -271,8 +279,8 @@ export function ExamProctoringReportModal({
                 UO
               </div>
               <div>
-                <h2 className="text-xl font-bold text-white">Relatório de Avaliação & Eventos</h2>
-                <p className="text-xs text-white/80">Análise Humana Requerida pelo Professor</p>
+                <DialogTitle className="text-xl font-bold text-white">Relatório de Avaliação & Eventos</DialogTitle>
+                <DialogDescription className="text-xs text-white/80">Análise Humana Requerida pelo Professor</DialogDescription>
               </div>
             </div>
             <Badge className={`text-xs px-3 py-1 font-bold border ${suspicion.badgeBg}`}>
@@ -417,7 +425,16 @@ export function ExamProctoringReportModal({
                         className="bg-card border border-border rounded-xl p-3.5 flex items-start justify-between gap-3 hover:border-primary/40 transition-colors shadow-2xs"
                       >
                         <div className="flex items-start gap-3 min-w-0">
-                          <span className="text-xl p-1.5 rounded-lg bg-muted shrink-0">{ev.icon}</span>
+                          <span className="p-2 rounded-lg bg-muted text-muted-foreground shrink-0">
+                            {ev.event_type === "rosto_desaparecido" ? <Camera className="w-4 h-4" /> :
+                             ev.event_type === "varios_rostos" ? <Users className="w-4 h-4" /> :
+                             ev.event_type === "pagina_abandonada" ? <LogOut className="w-4 h-4" /> :
+                             ev.event_type === "mudanca_separador" ? <ArrowLeftRight className="w-4 h-4" /> :
+                             ev.event_type === "tentativa_copia" ? <Copy className="w-4 h-4" /> :
+                             ev.event_type === "tentativa_cola" ? <Clipboard className="w-4 h-4" /> :
+                             ev.event_type === "saida_modo_exame" ? <Monitor className="w-4 h-4" /> :
+                             <Globe className="w-4 h-4" />}
+                          </span>
                           <div className="min-w-0 space-y-1">
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className="text-xs font-bold text-foreground">{ev.title}</span>

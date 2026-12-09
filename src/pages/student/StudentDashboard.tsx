@@ -193,10 +193,10 @@ export default function StudentDashboard() {
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <StatsCard title="Disciplinas" value={String(enrolledSubjects.length)} icon={BookOpen} variant="primary" />
-        <StatsCard title="Média" value={String(avgScore)} icon={Award} variant="secondary" />
-        <StatsCard title="Testes Feitos" value={String(results.length)} icon={CheckCircle2} />
-        <StatsCard title="Próximos" value={String(upcomingTests.length)} icon={Clock} />
+        <StatsCard title="Disciplinas" value={String(enrolledSubjects.length)} icon={BookOpen} variant="primary" onClick={() => navigate("/student/subjects")} />
+        <StatsCard title="Média" value={String(avgScore)} icon={Award} variant="secondary" onClick={() => navigate("/student/results")} />
+        <StatsCard title="Testes Feitos" value={String(results.length)} icon={CheckCircle2} onClick={() => navigate("/student/results")} />
+        <StatsCard title="Próximos" value={String(upcomingTests.length)} icon={Clock} onClick={() => navigate("/student/tests")} />
       </div>
 
       {primaryAcademic && (
@@ -403,7 +403,7 @@ export default function StudentDashboard() {
                     <Calendar className="h-5 w-5 text-secondary" /> Próximas Avaliações
                   </div>
                   <Badge className="bg-emerald-500/10 text-emerald-700 border-emerald-200 text-[9px]">
-                    📷 Fotos Ativas
+                    Fotos Ativas
                   </Badge>
                 </CardTitle>
               </CardHeader>

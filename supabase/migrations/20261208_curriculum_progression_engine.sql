@@ -342,14 +342,14 @@ BEGIN
     frequency_score = NEW.frequency_score,
     exam_score = NEW.exam_score,
     retake_score = NEW.retake_score,
-    final_grade = NEW.final_grade,
+    final_grade = NEW.final_score,
     status = CASE
-      WHEN NEW.final_grade IS NULL THEN ssr.status
-      WHEN NEW.final_grade >= v_min_grade THEN 'aprovado'
+      WHEN NEW.final_score IS NULL THEN ssr.status
+      WHEN NEW.final_score >= v_min_grade THEN 'aprovado'
       ELSE 'reprovado'
     END,
     completed_at = CASE
-      WHEN NEW.final_grade IS NOT NULL THEN now()
+      WHEN NEW.final_score IS NOT NULL THEN now()
       ELSE ssr.completed_at
     END,
     updated_at = now()
@@ -486,3 +486,4 @@ CREATE INDEX IF NOT EXISTS idx_curriculum_subjects_plan_year ON public.curriculu
 CREATE INDEX IF NOT EXISTS idx_matriculations_student ON public.student_course_matriculations(student_id, status);
 CREATE INDEX IF NOT EXISTS idx_subject_records_student_course ON public.student_subject_records(student_id, course_id, curricular_year);
 CREATE INDEX IF NOT EXISTS idx_progressions_student_course ON public.academic_progressions(student_id, course_id, processed_at DESC);
+

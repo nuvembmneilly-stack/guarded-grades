@@ -117,7 +117,7 @@ export default function ForumPage({ role }: { role: "professor" | "student" }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["forum-posts"] });
       setOpen(false); setNewTitle(""); setNewContent(""); setSubjectId("");
-      toast({ title: "✅ Tópico criado com sucesso!" });
+      toast({ title: "Tópico criado com sucesso!" });
     },
     onError: (e: any) => toast({ title: "Erro", description: e.message, variant: "destructive" }),
   });
@@ -135,7 +135,7 @@ export default function ForumPage({ role }: { role: "professor" | "student" }) {
       qc.invalidateQueries({ queryKey: ["forum-replies"] });
       qc.invalidateQueries({ queryKey: ["forum-posts"] });
       setReplyContent("");
-      toast({ title: "✅ Resposta enviada!" });
+      toast({ title: "Resposta enviada!" });
     },
     onError: (e: any) => toast({ title: "Erro", description: e.message, variant: "destructive" }),
   });

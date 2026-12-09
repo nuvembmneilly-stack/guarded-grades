@@ -174,7 +174,7 @@ export default function ProfessorGrades() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["prof-grades-students"] });
-      toast({ title: "✅ Notas guardadas com sucesso!" });
+      toast({ title: "Notas guardadas com sucesso!" });
     },
     onError: (e: any) => toast({ title: "Erro", description: e.message, variant: "destructive" }),
   });
@@ -229,7 +229,7 @@ export default function ProfessorGrades() {
                       <th className="text-center p-3 text-xs font-medium text-muted-foreground">Recorr. /20</th>
                       <th className="text-center p-3 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-500/10">Final /20</th>
                       <th className="text-center p-3 text-xs font-medium text-muted-foreground">Estado</th>
-                      <th className="text-center p-3 text-xs font-medium text-muted-foreground">💾</th>
+                      <th className="text-center p-3 text-xs font-medium text-muted-foreground">Guardar</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -285,9 +285,9 @@ export default function ProfessorGrades() {
                           </td>
                           <td className="p-3 text-center">
                             {passed ? (
-                              <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-0 text-[10px]">✅ Aprovado</Badge>
+                              <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-0 text-[10px]">Aprovado</Badge>
                             ) : (
-                              <Badge variant="destructive" className="text-[10px]">❌ Reprovado</Badge>
+                              <Badge variant="destructive" className="text-[10px]">Reprovado</Badge>
                             )}
                           </td>
                           <td className="p-3 text-center">

@@ -376,8 +376,11 @@ export type Database = {
           id: string
           link: string | null
           message: string
+          metadata: Json
           read: boolean
+          read_at: string | null
           title: string
+          type: string
           user_id: string
         }
         Insert: {
@@ -385,8 +388,11 @@ export type Database = {
           id?: string
           link?: string | null
           message: string
+          metadata?: Json
           read?: boolean
+          read_at?: string | null
           title: string
+          type?: string
           user_id: string
         }
         Update: {
@@ -394,8 +400,11 @@ export type Database = {
           id?: string
           link?: string | null
           message?: string
+          metadata?: Json
           read?: boolean
+          read_at?: string | null
           title?: string
+          type?: string
           user_id?: string
         }
         Relationships: []
@@ -1400,6 +1409,163 @@ export type Database = {
           retake_score?: number
           final_score?: number
           status?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      class_sessions: {
+        Row: {
+          id: string
+          title: string
+          description: string | null
+          course_id: string
+          subject_id: string
+          professor_id: string
+          starts_at: string
+          ends_at: string
+          duration_minutes: number
+          class_type: "online" | "presencial" | "gravada"
+          meeting_url: string | null
+          location: string | null
+          status: "agendada" | "em_andamento" | "concluida" | "cancelada"
+          cancelled_at: string | null
+          cancel_reason: string | null
+          created_by: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          title: string
+          description?: string | null
+          course_id: string
+          subject_id: string
+          professor_id: string
+          starts_at: string
+          ends_at: string
+          class_type: "online" | "presencial" | "gravada"
+          meeting_url?: string | null
+          location?: string | null
+          status?: "agendada" | "em_andamento" | "concluida" | "cancelada"
+          cancelled_at?: string | null
+          cancel_reason?: string | null
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          title?: string
+          description?: string | null
+          course_id?: string
+          subject_id?: string
+          professor_id?: string
+          starts_at?: string
+          ends_at?: string
+          class_type?: "online" | "presencial" | "gravada"
+          meeting_url?: string | null
+          location?: string | null
+          status?: "agendada" | "em_andamento" | "concluida" | "cancelada"
+          cancelled_at?: string | null
+          cancel_reason?: string | null
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      class_reminders: {
+        Row: {
+          id: string
+          class_session_id: string
+          reminder_type: "24h" | "1h" | "15m" | "start"
+          scheduled_for: string
+          status: "pending" | "processing" | "sent" | "cancelled" | "failed"
+          sent_at: string | null
+          attempts: number
+          last_error: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          class_session_id: string
+          reminder_type: "24h" | "1h" | "15m" | "start"
+          scheduled_for: string
+          status?: "pending" | "processing" | "sent" | "cancelled" | "failed"
+          sent_at?: string | null
+          attempts?: number
+          last_error?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          class_session_id?: string
+          reminder_type?: "24h" | "1h" | "15m" | "start"
+          scheduled_for?: string
+          status?: "pending" | "processing" | "sent" | "cancelled" | "failed"
+          sent_at?: string | null
+          attempts?: number
+          last_error?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      class_reminder_deliveries: {
+        Row: {
+          reminder_id: string
+          user_id: string
+          notification_id: string | null
+          delivered_at: string
+        }
+        Insert: {
+          reminder_id: string
+          user_id: string
+          notification_id?: string | null
+          delivered_at?: string
+        }
+        Update: {
+          reminder_id?: string
+          user_id?: string
+          notification_id?: string | null
+          delivered_at?: string
+        }
+        Relationships: []
+      }
+      push_subscriptions: {
+        Row: {
+          id: string
+          user_id: string
+          endpoint: string
+          p256dh: string
+          auth: string
+          user_agent: string | null
+          enabled: boolean
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          endpoint: string
+          p256dh: string
+          auth: string
+          user_agent?: string | null
+          enabled?: boolean
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          endpoint?: string
+          p256dh?: string
+          auth?: string
+          user_agent?: string | null
+          enabled?: boolean
+          created_at?: string
           updated_at?: string
         }
         Relationships: []

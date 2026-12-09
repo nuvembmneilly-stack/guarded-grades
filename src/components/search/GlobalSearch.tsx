@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Search, BookOpen, FolderOpen, FileText, ClipboardList, MessageSquare, Compass, Loader2 } from "lucide-react";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 
@@ -237,6 +237,8 @@ export function GlobalSearch({ role }: GlobalSearchProps) {
       {/* Modal de Pesquisa Interativo (CmdK Dialog) */}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-xl p-0 gap-0 overflow-hidden border shadow-2xl rounded-2xl">
+          <DialogTitle className="sr-only">Pesquisa Global da Plataforma</DialogTitle>
+          <DialogDescription className="sr-only">Pesquise disciplinas, módulos, materiais, testes e tópicos do fórum.</DialogDescription>
           <div className="flex items-center border-b px-4 py-3 bg-card">
             <Search className="h-4 w-4 text-primary mr-3 shrink-0" />
             <Input

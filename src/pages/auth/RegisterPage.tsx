@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import { GraduationCap, UserPlus, Mail, Lock, User, BookOpen, CheckCircle2, ArrowRight } from "lucide-react";
+import { GraduationCap, UserPlus, Mail, Lock, User, BookOpen, CheckCircle2, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 interface CourseItem {
@@ -332,8 +332,9 @@ export default function RegisterPage() {
                   type="button"
                   onClick={() => setShowPass(!showPass)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-600"
+                  aria-label={showPass ? "Ocultar senha" : "Mostrar senha"}
                 >
-                  {showPass ? "🙈" : "👁"}
+                  {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
             </div>

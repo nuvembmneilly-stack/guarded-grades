@@ -313,21 +313,21 @@ export default function ProfessorTests() {
                     onClick={() => { setAssessmentType("test"); setAssessmentNumber(1); }}
                     className={`p-3 rounded-lg border text-sm font-medium transition-colors ${assessmentType === "test" && assessmentNumber === 1 ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted"}`}
                   >
-                    📝 Teste 1
+                    Teste 1
                   </button>
                   <button
                     type="button"
                     onClick={() => { setAssessmentType("test"); setAssessmentNumber(2); }}
                     className={`p-3 rounded-lg border text-sm font-medium transition-colors ${assessmentType === "test" && assessmentNumber === 2 ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted"}`}
                   >
-                    📝 Teste 2
+                    Teste 2
                   </button>
                   <button
                     type="button"
                     onClick={() => { setAssessmentType("fieldwork"); setAssessmentNumber(3); }}
                     className={`p-3 rounded-lg border text-sm font-medium transition-colors ${assessmentType === "fieldwork" ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted"}`}
                   >
-                    📋 Trabalho de Campo
+                    Trabalho de Campo
                   </button>
                 </div>
 
@@ -443,7 +443,7 @@ export default function ProfessorTests() {
                             </div>
                             <div className="space-y-2">
                               <Label className="text-xs text-muted-foreground">
-                                Opções (clica no círculo verde para marcar a opção correta ✅)
+                                Opções (clica no círculo verde para marcar a opção correta)
                               </Label>
                               {q.options.map((o, oIndex) => (
                                 <div key={oIndex} className="flex items-center gap-2">
@@ -540,7 +540,7 @@ export default function ProfessorTests() {
                 <div className="mt-4 border-t pt-4">
                   {t.description && <p className="text-sm text-muted-foreground mb-3">{t.description}</p>}
                   {t.assessment_type === "fieldwork" ? (
-                    <p className="text-sm text-blue-600">📋 Os estudantes devem descarregar o guião e submeter o relatório em PDF.</p>
+                    <p className="text-sm text-blue-600">Os estudantes devem descarregar o guião e submeter o relatório em PDF.</p>
                   ) : (
                     <div className="space-y-3">
                       {(!t.questions || t.questions.length === 0) ? (

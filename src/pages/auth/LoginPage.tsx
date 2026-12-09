@@ -5,6 +5,7 @@ import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { FacialVerificationModal } from "@/components/auth/FacialVerificationModal";
 import { ThemeSwitcher } from "@/components/theme/ThemeSwitcher";
+import { Eye, EyeOff, GraduationCap } from "lucide-react";
 
 /* ─────────────────────────────────────────────
    Institutional CSS — clean, sober, academic
@@ -512,11 +513,22 @@ export default function LoginPage() {
   /* Se o estudante já estiver autenticado por credenciais mas necessitar de verificação facial */
   useEffect(() => {
     if (user && roles.includes("student") && !isFaciallyVerified) {
-      setPendingStudent({
-        id: user.id,
-        name: profile?.full_name || "Estudante",
-        email: profile?.email || user.email || "",
-        referencePhotoUrl: (profile as any)?.reference_photo_url || profile?.avatar_url || null,
+      const resolvedRef = (profile as any)?.reference_photo_url || profile?.avatar_url || null;
+      setPendingStudent((prev) => {
+        if (prev && prev.id === user.id) {
+          return {
+            ...prev,
+            name: profile?.full_name || prev.name,
+            email: profile?.email || prev.email,
+            referencePhotoUrl: resolvedRef || prev.referencePhotoUrl,
+          };
+        }
+        return {
+          id: user.id,
+          name: profile?.full_name || "Estudante",
+          email: profile?.email || user.email || "",
+          referencePhotoUrl: resolvedRef,
+        };
       });
       setShowFaceVerification(true);
     }
@@ -611,11 +623,23 @@ export default function LoginPage() {
 
     // Se for estudante: Etapa 2 — Consultar fotografia de referência e abrir fluxo de verificação facial
     if (userRoles.includes("student")) {
-      const { data: profileData } = await (supabase as any)
+      let profileData: any = null;
+      const { data: fullProfile, error: profErr } = await (supabase as any)
         .from("profiles")
         .select("full_name, email, reference_photo_url, avatar_url")
         .eq("id", authedUser.id)
         .maybeSingle();
+
+      if (profErr) {
+        const { data: basicProfile } = await supabase
+          .from("profiles")
+          .select("full_name, email, avatar_url")
+          .eq("id", authedUser.id)
+          .maybeSingle();
+        profileData = basicProfile;
+      } else {
+        profileData = fullProfile;
+      }
 
       setPendingStudent({
         id: authedUser.id,
@@ -630,7 +654,7 @@ export default function LoginPage() {
   };
 
   const handleVerificationSuccess = (verificationId?: string, isPendingReview?: boolean) => {
-    setFacialVerificationVerified(true, verificationId);
+    setFacialVerificationVerified(true, verificationId, pendingStudent?.id);
     setShowFaceVerification(false);
     if (isPendingReview) {
       addToast(
@@ -704,7 +728,9 @@ export default function LoginPage() {
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
-                  gap: "0.5rem",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.45rem",
                   background: "rgba(245, 166, 35, 0.15)",
                   color: "#f5a623",
                   border: "1px solid rgba(245, 166, 35, 0.35)",
@@ -716,7 +742,7 @@ export default function LoginPage() {
                   transition: "background 0.2s"
                 }}
               >
-                🎓 Explorar Cursos Disponíveis →
+                <GraduationCap size={16} aria-hidden="true" /> Explorar Cursos Disponíveis →
               </Link>
             </div>
           </div>
@@ -778,7 +804,7 @@ export default function LoginPage() {
                     onClick={() => setShowPass(v => !v)}
                     aria-label={showPass ? "Ocultar senha" : "Mostrar senha"}
                   >
-                    {showPass ? "🙈" : "👁"}
+                    {showPass ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
                   </button>
                 </div>
                 {passErr && (
@@ -848,7 +874,7 @@ export default function LoginPage() {
                     background: "#ffffff"
                   }}
                 >
-                  🎓 Ver Cursos Disponíveis & Inscrever-se
+                  <GraduationCap size={16} aria-hidden="true" /> Ver Cursos Disponíveis & Inscrever-se
                 </Link>
               </div>
             </form>

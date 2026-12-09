@@ -165,11 +165,28 @@ export default function AdminExamPhotos() {
   const { data: submissions = [] } = useQuery({
     queryKey: ["admin-assessment-submissions"],
     queryFn: async () => {
-      const { data } = await (supabase as any)
+      const { data, error } = await (supabase as any)
         .from("assessment_submissions")
-        .select("*, profiles(full_name)")
+        .select("*")
         .order("submitted_at", { ascending: false });
-      return data || [];
+      if (error || !data?.length) return [];
+
+      const studentIds = [...new Set(data.map((s: any) => s.student_id).filter(Boolean))];
+      const profileMap: Record<string, { full_name: string }> = {};
+      if (studentIds.length > 0) {
+        const { data: profs } = await supabase
+          .from("profiles")
+          .select("id, full_name")
+          .in("id", studentIds);
+        (profs || []).forEach((p: any) => {
+          profileMap[p.id] = { full_name: p.full_name };
+        });
+      }
+
+      return data.map((item: any) => ({
+        ...item,
+        profiles: item.student_id ? profileMap[item.student_id] || null : null,
+      }));
     },
   });
 
@@ -414,7 +431,7 @@ export default function AdminExamPhotos() {
                                   })
                                 }
                               >
-                                📊 Relatório Análise Humana
+                                Relatório Análise Humana
                               </Button>
                             </div>
                           </div>
@@ -473,7 +490,7 @@ export default function AdminExamPhotos() {
                                       </Badge>
                                     ) : (
                                       <Badge variant="outline" className="text-[8px] bg-black/60 text-slate-300 border-white/20">
-                                        📷 Sem foto oficial
+                                        Sem foto oficial
                                       </Badge>
                                     )}
                                   </div>
@@ -677,7 +694,7 @@ export default function AdminExamPhotos() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0 ml-3">
                     <Badge variant={item.status === "submitted" ? "outline" : "secondary"} className="text-[9px]">
-                      {item.status === "submitted" ? "✅ Submetido" : item.status}
+                      {item.status === "submitted" ? "Submetido" : item.status}
                     </Badge>
                     <a
                       href={item.file_url}

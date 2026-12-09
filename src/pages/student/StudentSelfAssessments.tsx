@@ -148,7 +148,7 @@ export default function StudentSelfAssessments() {
                 {result.score}/{result.max}
               </div>
               <p className="text-sm text-muted-foreground">
-                {result.score / result.max >= 0.5 ? "Bom trabalho! 🎉" : "Continua a tentar! 💪"}
+                {result.score / result.max >= 0.5 ? "Bom trabalho!" : "Continua a tentar."}
               </p>
             </CardContent>
           </Card>

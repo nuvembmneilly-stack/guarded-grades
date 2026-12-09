@@ -81,10 +81,10 @@ export default function ProfessorDashboard() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <StatsCard title="Disciplinas" value={String(subjects.length)} icon={BookOpen} variant="primary" />
-        <StatsCard title="Estudantes" value={String(totalStudents)} icon={Users} />
-        <StatsCard title="Testes/Exames" value={String(tests.length)} icon={ClipboardList} variant="secondary" />
-        <StatsCard title="Materiais" value={String(materialCount)} icon={FileText} />
+        <StatsCard title="Disciplinas" value={String(subjects.length)} icon={BookOpen} variant="primary" onClick={() => navigate("/professor/subjects")} />
+        <StatsCard title="Estudantes" value={String(totalStudents)} icon={Users} onClick={() => navigate("/professor/grades")} />
+        <StatsCard title="Testes/Exames" value={String(tests.length)} icon={ClipboardList} variant="secondary" onClick={() => navigate("/professor/tests")} />
+        <StatsCard title="Materiais" value={String(materialCount)} icon={FileText} onClick={() => navigate("/professor/materials")} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

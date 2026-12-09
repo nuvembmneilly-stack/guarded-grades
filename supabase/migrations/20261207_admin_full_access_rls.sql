@@ -1,5 +1,19 @@
 -- Migration: Acesso total do Administrador (perfis de estudantes, recursos docentes e storage)
--- Nota: usa verificação resiliente compatível com user_roles.role em TEXT ou app_role ENUM.
+-- Nota: usa função SECURITY DEFINER (is_admin_user) compatível com user_roles.role em TEXT ou app_role ENUM,
+-- evitando recursão infinita de RLS em public.user_roles.
+
+CREATE OR REPLACE FUNCTION public.is_admin_user()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.user_roles
+    WHERE user_id = auth.uid() AND role::text = 'admin'
+  );
+$$;
 
 -- 1. public.profiles: permitir admins criar/atualizar/eliminar qualquer perfil (incluindo fotos de referência)
 DROP POLICY IF EXISTS "Admins can manage all profiles" ON public.profiles;
@@ -7,37 +21,17 @@ CREATE POLICY "Admins can manage all profiles"
   ON public.profiles
   FOR ALL
   TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.user_roles
-      WHERE user_id = auth.uid() AND role::text = 'admin'
-    )
-  )
-  WITH CHECK (
-    EXISTS (
-      SELECT 1 FROM public.user_roles
-      WHERE user_id = auth.uid() AND role::text = 'admin'
-    )
-  );
+  USING (public.is_admin_user())
+  WITH CHECK (public.is_admin_user());
 
--- 2. public.user_roles: permitir admins gerir papéis de utilizadores
+-- 2. public.user_roles: permitir admins gerir papéis de utilizadores (sem recursão RLS)
 DROP POLICY IF EXISTS "Admins can manage user_roles" ON public.user_roles;
 CREATE POLICY "Admins can manage user_roles"
   ON public.user_roles
   FOR ALL
   TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.user_roles ur
-      WHERE ur.user_id = auth.uid() AND ur.role::text = 'admin'
-    )
-  )
-  WITH CHECK (
-    EXISTS (
-      SELECT 1 FROM public.user_roles ur
-      WHERE ur.user_id = auth.uid() AND ur.role::text = 'admin'
-    )
-  );
+  USING (public.is_admin_user())
+  WITH CHECK (public.is_admin_user());
 
 -- 3. Recursos académicos e do professor: acesso completo para admin
 DO $$

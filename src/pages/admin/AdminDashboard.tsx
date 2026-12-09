@@ -9,6 +9,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -125,12 +126,53 @@ export default function AdminDashboard() {
     },
   });
 
-  const { data: alertCount = 0 } = useQuery({
-    queryKey: ["admin-alert-count"],
+  const { data: realAlerts = { total: 0, pendingIdentityAlerts: 0, examPhotoAlerts: 0, activeExamAlerts: 0 } } = useQuery({
+    queryKey: ["admin-real-alerts"],
     queryFn: async () => {
-      const { count, error } = await supabase.from("exam_results").select("*", { count: "exact", head: true }).gt("tab_switches", 2);
-      if (error) console.error("Erro alertCount:", error);
-      return count ?? 0;
+      const [identityRes, photoRes, examRes] = await Promise.all([
+        (supabase as any)
+          .from("verificacoes_identidade")
+          .select("*", { count: "exact", head: true })
+          .eq("estado_revisao", "pendente")
+          .or("suspeita.eq.true,resultado.eq.nao_correspondencia"),
+        supabase
+          .from("exam_photos")
+          .select("*", { count: "exact", head: true })
+          .in("match_status", ["mismatch", "warning"]),
+        supabase
+          .from("exam_results")
+          .select("*", { count: "exact", head: true })
+          .in("status", ["in_progress", "requires_info", "terminated"])
+          .or("tab_switches.gt.2,status.eq.requires_info,status.eq.terminated"),
+      ]);
+
+      const pendingIdentityAlerts = identityRes.count ?? 0;
+      const examPhotoAlerts = photoRes.count ?? 0;
+      const activeExamAlerts = examRes.count ?? 0;
+
+      return {
+        total: pendingIdentityAlerts + examPhotoAlerts + activeExamAlerts,
+        pendingIdentityAlerts,
+        examPhotoAlerts,
+        activeExamAlerts,
+      };
+    },
+    refetchInterval: 30000,
+  });
+
+  const alertCount = realAlerts.total;
+
+  const { data: weeklyLogs = [] } = useQuery({
+    queryKey: ["admin-weekly-logs"],
+    queryFn: async () => {
+      const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      const { data } = await supabase
+        .from("activity_logs")
+        .select("action, created_at")
+        .gte("created_at", sevenDaysAgo)
+        .order("created_at", { ascending: false })
+        .limit(500);
+      return data ?? [];
     },
   });
 
@@ -153,7 +195,7 @@ export default function AdminDashboard() {
   const { data: examResults = [] } = useQuery({
     queryKey: ["admin-exam-results-chart"],
     queryFn: async () => {
-      const { data, error } = await supabase.from("exam_results").select("score, max_score, status, submitted_at");
+      const { data, error } = await supabase.from("exam_results").select("score, max_score, status, completed_at");
       if (error) console.error("Erro examResults:", error);
       return data ?? [];
     },
@@ -172,16 +214,16 @@ export default function AdminDashboard() {
     { name: "Reprovados", value: failCount },
   ];
 
-  // Weekly activity from logs
+  // Weekly activity from logs (last 7 days)
   const weekDays = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
   const activityByDay = weekDays.map(() => ({ logins: 0, alerts: 0, actions: 0 }));
-  for (const log of logs) {
+  for (const log of weeklyLogs) {
     if (!log.created_at) continue;
     const d = new Date(log.created_at).getDay();
     if (isNaN(d)) continue;
     const a = (log.action || "").toLowerCase();
     if (a.includes("login") || a.includes("registo") || a.includes("entrou")) activityByDay[d].logins++;
-    else if (a.includes("alert") || a.includes("fraude") || a.includes("switch")) activityByDay[d].alerts++;
+    else if (a.includes("alert") || a.includes("fraude") || a.includes("switch") || a.includes("proctoring_")) activityByDay[d].alerts++;
     else activityByDay[d].actions++;
   }
   const areaData = weekDays.map((name, i) => ({
@@ -195,7 +237,7 @@ export default function AdminDashboard() {
     const a = (action || "").toLowerCase();
     if (a.includes("login") || a.includes("registo") || a.includes("entrou")) return "login";
     if (a.includes("logout") || a.includes("saiu")) return "logout";
-    if (a.includes("alert") || a.includes("fraude") || a.includes("switch")) return "alert";
+    if (a.includes("alert") || a.includes("fraude") || a.includes("switch") || a.includes("proctoring_")) return "alert";
     return "action";
   };
 
@@ -214,6 +256,7 @@ export default function AdminDashboard() {
       gradient: "from-blue-600 to-blue-800",
       iconBg: "bg-blue-500/20",
       subtitle: "matriculados",
+      path: "/admin/students",
     },
     {
       title: "Professores",
@@ -222,6 +265,7 @@ export default function AdminDashboard() {
       gradient: "from-emerald-600 to-teal-700",
       iconBg: "bg-emerald-500/20",
       subtitle: "ativos",
+      path: "/admin/professors",
     },
     {
       title: "Cursos",
@@ -230,6 +274,7 @@ export default function AdminDashboard() {
       gradient: "from-violet-600 to-purple-800",
       iconBg: "bg-violet-500/20",
       subtitle: "disponíveis",
+      path: "/admin/courses",
     },
     {
       title: "Disciplinas",
@@ -238,6 +283,7 @@ export default function AdminDashboard() {
       gradient: "from-amber-500 to-orange-600",
       iconBg: "bg-amber-500/20",
       subtitle: "cadastradas",
+      path: "/admin/subjects",
     },
   ];
 
@@ -269,7 +315,7 @@ export default function AdminDashboard() {
                 </span>
               </div>
               <h1 className="text-2xl md:text-3xl font-heading font-bold">
-                {getGreeting()}, {firstName}! 👋
+                {getGreeting()}, {firstName}
               </h1>
               <p className="text-sm opacity-80 mt-1">
                 Aqui está o resumo da sua plataforma UniOnline
@@ -286,10 +332,58 @@ export default function AdminDashboard() {
                 </div>
               )}
               {alertCount > 0 && (
-                <div className="flex items-center gap-2 bg-red-500/20 backdrop-blur-sm rounded-full px-4 py-2">
-                  <AlertTriangle className="h-4 w-4 text-red-300" />
-                  <span className="text-sm font-medium">{alertCount} alerta{alertCount !== 1 ? "s" : ""}</span>
-                </div>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex items-center gap-2 bg-red-500/20 hover:bg-red-500/30 backdrop-blur-sm rounded-full px-4 py-2 transition-colors cursor-pointer"
+                    >
+                      <AlertTriangle className="h-4 w-4 text-red-300" />
+                      <span className="text-sm font-medium">{alertCount} alerta{alertCount !== 1 ? "s" : ""}</span>
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-80 p-3 space-y-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Alertas Reais Pendentes
+                    </p>
+                    {realAlerts.pendingIdentityAlerts > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => navigate("/admin/verificacoes-identidade")}
+                        className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted text-left text-xs transition-colors"
+                      >
+                        <span>Verificações faciais suspeitas pendentes</span>
+                        <Badge variant="destructive" className="text-[10px]">
+                          {realAlerts.pendingIdentityAlerts}
+                        </Badge>
+                      </button>
+                    )}
+                    {realAlerts.examPhotoAlerts > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => navigate("/admin/exam-photos")}
+                        className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted text-left text-xs transition-colors"
+                      >
+                        <span>Fotos de exame com divergência</span>
+                        <Badge variant="destructive" className="text-[10px]">
+                          {realAlerts.examPhotoAlerts}
+                        </Badge>
+                      </button>
+                    )}
+                    {realAlerts.activeExamAlerts > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => navigate("/admin/exams")}
+                        className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted text-left text-xs transition-colors"
+                      >
+                        <span>Exames ativos/pendentes com infrações</span>
+                        <Badge variant="destructive" className="text-[10px]">
+                          {realAlerts.activeExamAlerts}
+                        </Badge>
+                      </button>
+                    )}
+                  </PopoverContent>
+                </Popover>
               )}
             </div>
           </div>
@@ -302,20 +396,32 @@ export default function AdminDashboard() {
           const Icon = card.icon;
           return (
             <motion.div key={card.title} {...fadeUp(0.05 + i * 0.05)}>
-              <Card className="relative overflow-hidden border-0 shadow-elevated hover:shadow-glow transition-all duration-300 group">
-                <div className={`absolute inset-0 bg-gradient-to-br ${card.gradient} opacity-[0.03] group-hover:opacity-[0.06] transition-opacity`} />
+              <Card
+                role="button"
+                tabIndex={0}
+                onClick={() => navigate(card.path)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    navigate(card.path);
+                  }
+                }}
+                className="relative overflow-hidden border-0 shadow-elevated hover:shadow-glow hover:-translate-y-0.5 transition-all duration-300 group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <div className={`absolute inset-0 bg-gradient-to-br ${card.gradient} opacity-[0.03] group-hover:opacity-[0.08] transition-opacity pointer-events-none`} />
                 <CardContent className="p-5">
                   <div className="flex items-start justify-between">
                     <div className="space-y-1">
-                      <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                      <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
                         {card.title}
+                        <ArrowUpRight className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100 transition-opacity" />
                       </p>
                       <p className="text-3xl font-heading font-bold tracking-tight">
                         {card.value.toLocaleString()}
                       </p>
                       <p className="text-xs text-muted-foreground">{card.subtitle}</p>
                     </div>
-                    <div className={`h-12 w-12 rounded-xl ${card.iconBg} flex items-center justify-center`}>
+                    <div className={`h-12 w-12 rounded-xl ${card.iconBg} flex items-center justify-center group-hover:scale-105 transition-transform`}>
                       <Icon className={`h-6 w-6 ${card.gradient.includes("blue") ? "text-blue-600" : card.gradient.includes("emerald") ? "text-emerald-600" : card.gradient.includes("violet") ? "text-violet-600" : "text-amber-600"}`} />
                     </div>
                   </div>
@@ -550,18 +656,33 @@ export default function AdminDashboard() {
               <div className="mt-5 pt-4 border-t space-y-3">
                 <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Resumo</p>
                 {[
-                  { label: "Exames em andamento", value: activeExams, dot: "bg-blue-500" },
-                  { label: "Alertas de fraude", value: alertCount, dot: "bg-red-500" },
-                  { label: "Total utilizadores", value: (studentCount as number) + (professorCount as number), dot: "bg-emerald-500" },
-                  { label: "Exames concluídos", value: completed.length, dot: "bg-violet-500" },
+                  { label: "Exames em andamento", value: activeExams, dot: "bg-blue-500", path: "/admin/exams" },
+                  {
+                    label: "Alertas ativos",
+                    value: alertCount,
+                    dot: "bg-red-500",
+                    path:
+                      realAlerts.pendingIdentityAlerts > 0
+                        ? "/admin/verificacoes-identidade"
+                        : realAlerts.examPhotoAlerts > 0
+                        ? "/admin/exam-photos"
+                        : "/admin/logs",
+                  },
+                  { label: "Total utilizadores", value: (studentCount as number) + (professorCount as number), dot: "bg-emerald-500", path: "/admin/students" },
+                  { label: "Exames concluídos", value: completed.length, dot: "bg-violet-500", path: "/admin/exams" },
                 ].map((item, i) => (
-                  <div key={i} className="flex items-center justify-between">
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => navigate(item.path)}
+                    className="w-full flex items-center justify-between rounded-md px-1 py-0.5 hover:bg-muted/60 transition-colors text-left"
+                  >
                     <div className="flex items-center gap-2">
                       <div className={`h-2 w-2 rounded-full ${item.dot}`} />
                       <span className="text-xs text-muted-foreground">{item.label}</span>
                     </div>
                     <span className="text-sm font-semibold tabular-nums">{item.value}</span>
-                  </div>
+                  </button>
                 ))}
               </div>
             </CardContent>

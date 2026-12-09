@@ -52,7 +52,12 @@ import StudentHistory from "./pages/student/StudentHistory";
 import StudentCourseEnrollment from "./pages/student/StudentCourseEnrollment";
 import StudentSelfAssessments from "./pages/student/StudentSelfAssessments";
 import StudentCalendar from "./pages/student/StudentCalendar";
+import UpcomingClassesPage from "./pages/student/UpcomingClassesPage";
 import ExamSession from "./pages/student/ExamSession";
+import ManageClassesPage from "./pages/shared/ManageClassesPage";
+import AcademicCalendarPage from "./pages/shared/AcademicCalendarPage";
+import NotificationsHistoryPage from "./pages/shared/NotificationsHistoryPage";
+import ClassDetailRoutePage from "./pages/shared/ClassDetailRoutePage";
 
 import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
@@ -75,7 +80,7 @@ const App = () => (
       <TooltipProvider>
         <Toaster />
         <Sonner />
-        <BrowserRouter>
+        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <AuthProvider>
           <Routes>
             <Route path="/" element={<RoleRedirect />} />
@@ -91,6 +96,8 @@ const App = () => (
             <Route path="/admin/courses" element={<ProtectedRoute requiredRole="admin"><AdminCourses /></ProtectedRoute>} />
             <Route path="/admin/curriculum" element={<ProtectedRoute requiredRole="admin"><AdminCurriculumEngine /></ProtectedRoute>} />
             <Route path="/admin/subjects" element={<ProtectedRoute requiredRole="admin"><AdminSubjects /></ProtectedRoute>} />
+            <Route path="/admin/classes" element={<ProtectedRoute requiredRole="admin"><ManageClassesPage /></ProtectedRoute>} />
+            <Route path="/admin/calendar" element={<ProtectedRoute requiredRole="admin"><AcademicCalendarPage /></ProtectedRoute>} />
             <Route path="/admin/professors" element={<ProtectedRoute requiredRole="admin"><AdminProfessors /></ProtectedRoute>} />
             <Route path="/admin/students" element={<ProtectedRoute requiredRole="admin"><AdminStudents /></ProtectedRoute>} />
             <Route path="/admin/exams" element={<ProtectedRoute requiredRole="admin"><AdminExams /></ProtectedRoute>} />
@@ -103,6 +110,8 @@ const App = () => (
             {/* Professor routes */}
             <Route path="/professor" element={<ProtectedRoute requiredRole="professor"><ProfessorDashboard /></ProtectedRoute>} />
             <Route path="/professor/subjects" element={<ProtectedRoute requiredRole="professor"><ProfessorSubjects /></ProtectedRoute>} />
+            <Route path="/professor/classes" element={<ProtectedRoute requiredRole="professor"><ManageClassesPage /></ProtectedRoute>} />
+            <Route path="/professor/calendar" element={<ProtectedRoute requiredRole="professor"><AcademicCalendarPage /></ProtectedRoute>} />
             <Route path="/professor/modules" element={<ProtectedRoute requiredRole="professor"><ProfessorModules /></ProtectedRoute>} />
             <Route path="/professor/materials" element={<ProtectedRoute requiredRole="professor"><ProfessorMaterials /></ProtectedRoute>} />
             <Route path="/professor/self-assessments" element={<ProtectedRoute requiredRole="professor"><ProfessorSelfAssessments /></ProtectedRoute>} />
@@ -118,6 +127,7 @@ const App = () => (
             <Route path="/student/subjects" element={<ProtectedRoute requiredRole="student"><StudentSubjects /></ProtectedRoute>} />
             <Route path="/student/modules" element={<ProtectedRoute requiredRole="student"><StudentModules /></ProtectedRoute>} />
             <Route path="/student/classes" element={<ProtectedRoute requiredRole="student"><StudentClasses /></ProtectedRoute>} />
+            <Route path="/student/upcoming-classes" element={<ProtectedRoute requiredRole="student"><UpcomingClassesPage /></ProtectedRoute>} />
             <Route path="/student/self-assessments" element={<ProtectedRoute requiredRole="student"><StudentSelfAssessments /></ProtectedRoute>} />
             <Route path="/student/forum" element={<ProtectedRoute requiredRole="student"><ForumPage role="student" /></ProtectedRoute>} />
             <Route path="/student/tests" element={<ProtectedRoute requiredRole="student"><StudentTests /></ProtectedRoute>} />
@@ -127,6 +137,10 @@ const App = () => (
             <Route path="/student/results" element={<ProtectedRoute requiredRole="student"><StudentResults /></ProtectedRoute>} />
             <Route path="/student/history" element={<ProtectedRoute requiredRole="student"><StudentHistory /></ProtectedRoute>} />
             <Route path="/student/calendar" element={<ProtectedRoute requiredRole="student"><StudentCalendar /></ProtectedRoute>} />
+
+            {/* Shared authenticated routes (all roles) */}
+            <Route path="/notifications" element={<ProtectedRoute><NotificationsHistoryPage /></ProtectedRoute>} />
+            <Route path="/aulas/:id" element={<ProtectedRoute><ClassDetailRoutePage /></ProtectedRoute>} />
 
             <Route path="*" element={<NotFound />} />
           </Routes>

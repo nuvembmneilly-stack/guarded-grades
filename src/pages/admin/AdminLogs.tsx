@@ -30,7 +30,7 @@ function getLogType(action?: string | null) {
   const a = (action || "").toLowerCase();
   if (a.includes("login") || a.includes("entrou") || a.includes("registo")) return "login";
   if (a.includes("logout") || a.includes("saiu")) return "logout";
-  if (a.includes("alert") || a.includes("fraude") || a.includes("switch")) return "alert";
+  if (a.includes("alert") || a.includes("fraude") || a.includes("switch") || a.includes("proctoring_")) return "alert";
   return "action";
 }
 
@@ -109,7 +109,7 @@ export default function AdminLogs() {
   });
 
   // Compute per-user login count
-  const userAccessMap: Record<string, { name: string; email: string; count: number }> = {};
+  const userAccessMap: Record<string, { uid: string; name: string; email: string; count: number }> = {};
   for (const log of logs) {
     const type = getLogType(log.action);
     if (type !== "login") continue;
@@ -117,7 +117,7 @@ export default function AdminLogs() {
     const name = log.profiles?.full_name ?? "Desconhecido";
     const email = log.profiles?.email ?? "—";
     if (!userAccessMap[uid]) {
-      userAccessMap[uid] = { name, email, count: 0 };
+      userAccessMap[uid] = { uid, name, email, count: 0 };
     }
     userAccessMap[uid].count += 1;
   }
@@ -146,7 +146,7 @@ export default function AdminLogs() {
                 const color = avatarColor(u.name);
                 return (
                   <div
-                    key={u.email}
+                    key={u.uid}
                     className="flex items-center gap-3 p-3 rounded-lg border bg-muted/30 hover:bg-muted/50 transition-colors"
                   >
                     <div
