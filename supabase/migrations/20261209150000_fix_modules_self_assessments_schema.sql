@@ -4,9 +4,10 @@
 -- Data: 2026-12-09
 -- ============================================================================
 
--- 1. public.modules: garantir coluna title sincronizada com name
+-- 1. public.modules: garantir colunas title e name sincronizadas
 ALTER TABLE public.modules
-  ADD COLUMN IF NOT EXISTS title TEXT;
+  ADD COLUMN IF NOT EXISTS title TEXT,
+  ADD COLUMN IF NOT EXISTS name TEXT;
 
 ALTER TABLE public.modules
   ALTER COLUMN name DROP NOT NULL;
@@ -38,8 +39,26 @@ CREATE TRIGGER trg_sync_modules_name_title
   EXECUTE FUNCTION public.sync_name_title_columns();
 
 -- 2. public.topics e public.materials: garantir topic_id e sincronização name/title
+ALTER TABLE public.topics
+  ADD COLUMN IF NOT EXISTS title TEXT,
+  ADD COLUMN IF NOT EXISTS name TEXT;
+
 ALTER TABLE public.materials
+  ADD COLUMN IF NOT EXISTS title TEXT,
+  ADD COLUMN IF NOT EXISTS name TEXT,
   ADD COLUMN IF NOT EXISTS topic_id UUID REFERENCES public.topics(id) ON DELETE SET NULL;
+
+UPDATE public.materials
+SET
+  title = COALESCE(title, name),
+  name = COALESCE(name, title)
+WHERE title IS NULL OR name IS NULL;
+
+UPDATE public.topics
+SET
+  title = COALESCE(title, name),
+  name = COALESCE(name, title)
+WHERE title IS NULL OR name IS NULL;
 
 DROP TRIGGER IF EXISTS trg_sync_materials_name_title ON public.materials;
 CREATE TRIGGER trg_sync_materials_name_title
@@ -53,10 +72,12 @@ CREATE TRIGGER trg_sync_topics_name_title
   FOR EACH ROW
   EXECUTE FUNCTION public.sync_name_title_columns();
 
--- 3. public.self_assessments: garantir title, module_id, max_attempts e sincronização
+-- 3. public.self_assessments: garantir title, name, module_id, subject_id, max_attempts e sincronização
 ALTER TABLE public.self_assessments
   ADD COLUMN IF NOT EXISTS title TEXT,
+  ADD COLUMN IF NOT EXISTS name TEXT,
   ADD COLUMN IF NOT EXISTS module_id UUID REFERENCES public.modules(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS subject_id UUID REFERENCES public.subjects(id) ON DELETE CASCADE,
   ADD COLUMN IF NOT EXISTS max_attempts INTEGER NOT NULL DEFAULT 3;
 
 ALTER TABLE public.self_assessments
