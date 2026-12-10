@@ -26,6 +26,8 @@ export default function ProfessorMaterials() {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [moduleId, setModuleId] = useState("");
+  const [topicId, setTopicId] = useState("__none__");
+  const [resourceCategory, setResourceCategory] = useState("recurso_tema");
   const [file, setFile] = useState<File | null>(null);
 
   const { data: subjects = [] } = useQuery({
@@ -56,6 +58,20 @@ export default function ProfessorMaterials() {
     enabled: isAdmin || (subjects as any[]).length > 0,
   });
 
+  const { data: topics = [] } = useQuery({
+    queryKey: ["prof-topics-mat", moduleId],
+    queryFn: async () => {
+      if (!moduleId) return [];
+      const { data } = await (supabase as any)
+        .from("topics")
+        .select("id, title")
+        .eq("module_id", moduleId)
+        .order("order_index");
+      return data || [];
+    },
+    enabled: !!moduleId,
+  });
+
   const { data: materials = [], isLoading } = useQuery({
     queryKey: ["prof-materials", user?.id, isAdmin, modules],
     queryFn: async () => {
@@ -80,12 +96,22 @@ export default function ProfessorMaterials() {
       if (uploadErr) throw uploadErr;
       const { data: { publicUrl } } = supabase.storage.from("materials").getPublicUrl(path);
       const fileType = file.type.includes("video") ? "video" : file.type.includes("presentation") || ext === "pptx" ? "slides" : "pdf";
-      const { error } = await (supabase as any).from("materials").insert({ title: title || file.name, module_id: moduleId, file_url: publicUrl, file_type: fileType, uploaded_by: user.id });
+      const mod = (modules as any[]).find((m: any) => m.id === moduleId);
+      const { error } = await (supabase as any).from("materials").insert({
+        title: title || file.name,
+        module_id: moduleId,
+        subject_id: mod?.subject_id || null,
+        topic_id: topicId === "__none__" ? null : topicId,
+        resource_category: resourceCategory,
+        file_url: publicUrl,
+        file_type: fileType,
+        uploaded_by: user.id,
+      });
       if (error) throw error;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["prof-materials"] });
-      setOpen(false); setTitle(""); setModuleId(""); setFile(null);
+      setOpen(false); setTitle(""); setModuleId(""); setTopicId("__none__"); setFile(null);
       toast({ title: "Material enviado com sucesso" });
     },
     onError: (e: any) => toast({ title: "Erro", description: e.message, variant: "destructive" }),
@@ -111,12 +137,37 @@ export default function ProfessorMaterials() {
             <DialogHeader><DialogTitle>Enviar Material</DialogTitle></DialogHeader>
             <div className="space-y-4">
               <div><Label>Módulo</Label>
-                <Select value={moduleId} onValueChange={setModuleId}>
+                <Select value={moduleId} onValueChange={(v) => { setModuleId(v); setTopicId("__none__"); }}>
                   <SelectTrigger><SelectValue placeholder="Selecionar módulo" /></SelectTrigger>
                   <SelectContent>
                     {(modules as any[]).map((m: any) => (
                       <SelectItem key={m.id} value={m.id}>{m.title} ({m.subjects?.name})</SelectItem>
                     ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {topics.length > 0 && (
+                <div><Label>Tema / Tópico (opcional)</Label>
+                  <Select value={topicId} onValueChange={setTopicId}>
+                    <SelectTrigger><SelectValue placeholder="Sem tema específico" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">Sem tema específico</SelectItem>
+                      {(topics as any[]).map((t: any) => (
+                        <SelectItem key={t.id} value={t.id}>{t.title}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              <div><Label>Categoria</Label>
+                <Select value={resourceCategory} onValueChange={setResourceCategory}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="recurso_tema">Recurso do Tema</SelectItem>
+                    <SelectItem value="plano_analitico">Plano Analítico</SelectItem>
+                    <SelectItem value="bibliografia">Bibliografia Recomendada</SelectItem>
+                    <SelectItem value="manual">Manual da Disciplina</SelectItem>
+                    <SelectItem value="manual_complementar">Manual Complementar</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

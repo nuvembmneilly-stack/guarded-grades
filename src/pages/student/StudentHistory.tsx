@@ -25,6 +25,8 @@ import {
   fetchAcademicPeriods,
   fetchStudentAcademicOverviews,
 } from "@/lib/curriculumService";
+import { ATTENDANCE_STATUS_META, JUSTIFICATION_REASON_LABELS } from "@/lib/attendanceService";
+import { formatMaputoDate } from "@/lib/dateTimeMaputo";
 import { toast } from "sonner";
 
 const STATUS_BADGE_MAP: Record<string, { label: string; className: string }> = {
@@ -79,6 +81,42 @@ export default function StudentHistory() {
         .eq("student_id", user!.id)
         .order("finished_at", { ascending: false });
       return data || [];
+    },
+    enabled: !!user,
+  });
+
+  const { data: attendanceHistory } = useQuery({
+    queryKey: ["student-history-attendance", user?.id],
+    queryFn: async () => {
+      const [{ data: att }, { data: just }, { data: alts }, { data: audits }] = await Promise.all([
+        (supabase as any)
+          .from("class_attendance")
+          .select("*, class_sessions(title, starts_at), subjects(name)")
+          .eq("student_id", user!.id)
+          .order("updated_at", { ascending: false }),
+        (supabase as any)
+          .from("attendance_justifications")
+          .select("*, class_sessions(title, starts_at), subjects(name)")
+          .eq("student_id", user!.id)
+          .order("created_at", { ascending: false }),
+        (supabase as any)
+          .from("alternative_activities")
+          .select("*, class_sessions(title), subjects(name)")
+          .eq("student_id", user!.id)
+          .order("created_at", { ascending: false }),
+        (supabase as any)
+          .from("attendance_audit_logs")
+          .select("*")
+          .eq("student_id", user!.id)
+          .order("created_at", { ascending: false })
+          .limit(20),
+      ]);
+      return {
+        attendance: att || [],
+        justifications: just || [],
+        alternatives: alts || [],
+        audits: audits || [],
+      };
     },
     enabled: !!user,
   });
@@ -474,6 +512,110 @@ export default function StudentHistory() {
               })}
             </tbody>
           </table>
+        </CardContent>
+      </Card>
+
+      {/* Histórico de Assiduidade, Justificações, Actividades Alternativas & Alterações */}
+      <Card className="mt-6">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Clock className="h-4 w-4 text-primary" />
+            Histórico de Assiduidade, Justificações e Compensações
+          </CardTitle>
+          <CardDescription className="text-xs">
+            Aulas frequentadas, participações parciais, ausências, justificações, actividades alternativas e alterações registadas
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Tabs defaultValue="att" className="space-y-4">
+            <TabsList className="flex flex-wrap h-auto">
+              <TabsTrigger value="att">Presenças ({attendanceHistory?.attendance?.length || 0})</TabsTrigger>
+              <TabsTrigger value="just">Justificações ({attendanceHistory?.justifications?.length || 0})</TabsTrigger>
+              <TabsTrigger value="alt">Act. Alternativas ({attendanceHistory?.alternatives?.length || 0})</TabsTrigger>
+              <TabsTrigger value="audit">Alterações Manuais ({attendanceHistory?.audits?.length || 0})</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="att" className="space-y-2">
+              {!attendanceHistory?.attendance?.length ? (
+                <p className="text-xs text-muted-foreground">Sem registos de presença nas aulas síncronas.</p>
+              ) : (
+                attendanceHistory.attendance.map((r: any) => {
+                  const meta = ATTENDANCE_STATUS_META[r.status as keyof typeof ATTENDANCE_STATUS_META] || ATTENDANCE_STATUS_META.absent;
+                  return (
+                    <div key={r.id} className="p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <p className="font-semibold">{r.class_sessions?.title || "Aula"}</p>
+                        <p className="text-muted-foreground">
+                          {r.subjects?.name || ""}
+                          {r.class_sessions?.starts_at ? ` · ${formatMaputoDate(r.class_sessions.starts_at)}` : ""}
+                          {r.duration_minutes ? ` · ${r.duration_minutes} min` : ""}
+                        </p>
+                      </div>
+                      <Badge variant="outline" className={`text-[10px] ${meta.badgeClass}`}>
+                        {r.verification_source === "pending_join_click" ? "Acesso registado (pendente)" : meta.label}
+                      </Badge>
+                    </div>
+                  );
+                })
+              )}
+            </TabsContent>
+
+            <TabsContent value="just" className="space-y-2">
+              {!attendanceHistory?.justifications?.length ? (
+                <p className="text-xs text-muted-foreground">Nenhuma justificação registada.</p>
+              ) : (
+                attendanceHistory.justifications.map((j: any) => (
+                  <div key={j.id} className="p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <p className="font-semibold">{j.class_sessions?.title || "Aula"} ({j.subjects?.name || ""})</p>
+                      <p className="text-muted-foreground">
+                        {JUSTIFICATION_REASON_LABELS[j.reason_category as keyof typeof JUSTIFICATION_REASON_LABELS]} ·{" "}
+                        {j.connectivity_description}
+                      </p>
+                    </div>
+                    <Badge variant="outline" className="text-[10px]">
+                      {j.status === "approved" ? "Aprovada" : j.status === "rejected" ? "Rejeitada" : "Pendente"}
+                    </Badge>
+                  </div>
+                ))
+              )}
+            </TabsContent>
+
+            <TabsContent value="alt" className="space-y-2">
+              {!attendanceHistory?.alternatives?.length ? (
+                <p className="text-xs text-muted-foreground">Nenhuma actividade alternativa atribuída.</p>
+              ) : (
+                attendanceHistory.alternatives.map((a: any) => (
+                  <div key={a.id} className="p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <p className="font-semibold">{a.title}</p>
+                      <p className="text-muted-foreground">
+                        {a.subjects?.name || ""} · {a.class_sessions?.title || ""}
+                      </p>
+                    </div>
+                    <Badge variant="outline" className="text-[10px]">
+                      {a.status === "approved" ? "Concluída e Aprovada" : a.status === "submitted" ? "Submetida" : a.status}
+                    </Badge>
+                  </div>
+                ))
+              )}
+            </TabsContent>
+
+            <TabsContent value="audit" className="space-y-2">
+              {!attendanceHistory?.audits?.length ? (
+                <p className="text-xs text-muted-foreground">Sem alterações manuais registadas.</p>
+              ) : (
+                attendanceHistory.audits.map((au: any) => (
+                  <div key={au.id} className="p-3 rounded-lg border flex items-center justify-between gap-2 text-xs">
+                    <span>
+                      Registo em <strong>{au.entity_type}</strong> ({au.action})
+                    </span>
+                    <span className="text-muted-foreground">{new Date(au.created_at).toLocaleString("pt-PT")}</span>
+                  </div>
+                ))
+              )}
+            </TabsContent>
+          </Tabs>
         </CardContent>
       </Card>
     </DashboardLayout>

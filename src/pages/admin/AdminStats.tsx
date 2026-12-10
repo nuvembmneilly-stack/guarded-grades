@@ -1,7 +1,10 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageHeader } from "@/components/dashboard/StatsCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Users, BookOpen, Award, TrendingUp, BarChart3, PieChart as PieIcon } from "lucide-react";
+import { useState } from "react";
+import { Users, BookOpen, Award, TrendingUp, BarChart3, PieChart as PieIcon, UserCheck } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { ATTENDANCE_STATUS_META } from "@/lib/attendanceService";
 import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -57,6 +60,46 @@ export default function AdminStats() {
       const total = Object.values(counts).reduce((a, b) => a + b, 0) || 1;
       return Object.entries(counts).map(([name, count]) => ({ name, value: count, pct: Math.round((count / total) * 100) })).sort((a, b) => b.pct - a.pct);
     },
+  });
+
+  const [subjectFilter, setSubjectFilter] = useState("all");
+  const [studentFilter, setStudentFilter] = useState("all");
+
+  const { data: attendanceOverview } = useQuery({
+    queryKey: ["admin-stats-attendance"],
+    queryFn: async () => {
+      const [{ data: sessions }, { data: att }, { data: just }, { data: subs }, { data: profs }] =
+        await Promise.all([
+          (supabase as any).from("class_sessions").select("id, subject_id, title, status, starts_at"),
+          (supabase as any).from("class_attendance").select("*").order("updated_at", { ascending: false }),
+          (supabase as any).from("attendance_justifications").select("id, status, subject_id, student_id"),
+          (supabase as any).from("subjects").select("id, name").order("name"),
+          (supabase as any).from("profiles").select("id, full_name").order("full_name"),
+        ]);
+
+      const subMap = Object.fromEntries((subs || []).map((s: any) => [s.id, s.name]));
+      const profMap = Object.fromEntries((profs || []).map((p: any) => [p.id, p.full_name]));
+      const sessMap = Object.fromEntries((sessions || []).map((s: any) => [s.id, s]));
+
+      return {
+        sessions: sessions || [],
+        attendance: (att || []).map((a: any) => ({
+          ...a,
+          subjectName: subMap[a.subject_id] || "Disciplina",
+          studentName: profMap[a.student_id] || "Estudante",
+          sessionTitle: sessMap[a.class_session_id]?.title || "Aula",
+        })),
+        justifications: just || [],
+        subjects: subs || [],
+        students: profs || [],
+      };
+    },
+  });
+
+  const filteredAttendance = (attendanceOverview?.attendance || []).filter((a: any) => {
+    if (subjectFilter !== "all" && a.subject_id !== subjectFilter) return false;
+    if (studentFilter !== "all" && a.student_id !== studentFilter) return false;
+    return true;
   });
 
   const completed = results.filter((r) => r.status === "completed");
@@ -214,6 +257,103 @@ export default function AdminStats() {
           </Card>
         </motion.div>
       </div>
+      {/* Assiduidade por Disciplina e Estudante */}
+      <motion.div {...fadeUp(0.3)} className="mt-6">
+        <Card className="shadow-card">
+          <CardHeader className="pb-3 border-b flex flex-wrap flex-row items-center justify-between gap-3">
+            <CardTitle className="font-heading text-base flex items-center gap-2">
+              <UserCheck className="h-5 w-5 text-primary" />
+              Assiduidade & Justificações nas Aulas Síncronas
+            </CardTitle>
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={subjectFilter}
+                onChange={(e) => setSubjectFilter(e.target.value)}
+                className="h-8 rounded-md border bg-background px-2.5 text-xs"
+              >
+                <option value="all">Todas as disciplinas</option>
+                {(attendanceOverview?.subjects || []).map((s: any) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+              <select
+                value={studentFilter}
+                onChange={(e) => setStudentFilter(e.target.value)}
+                className="h-8 rounded-md border bg-background px-2.5 text-xs"
+              >
+                <option value="all">Todos os estudantes</option>
+                {(attendanceOverview?.students || []).map((st: any) => (
+                  <option key={st.id} value={st.id}>{st.full_name}</option>
+                ))}
+              </select>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-4 space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="rounded-lg border p-3">
+                <p className="text-muted-foreground">Sessões Realizadas</p>
+                <p className="text-xl font-bold mt-0.5">
+                  {(attendanceOverview?.sessions || []).filter((s: any) => s.status === "concluida").length}
+                </p>
+              </div>
+              <div className="rounded-lg border p-3">
+                <p className="text-muted-foreground">Registos Filtrados</p>
+                <p className="text-xl font-bold mt-0.5">{filteredAttendance.length}</p>
+              </div>
+              <div className="rounded-lg border p-3">
+                <p className="text-muted-foreground">Justificações Pendentes</p>
+                <p className="text-xl font-bold text-amber-600 mt-0.5">
+                  {(attendanceOverview?.justifications || []).filter((j: any) => j.status === "pending").length}
+                </p>
+              </div>
+              <div className="rounded-lg border p-3">
+                <p className="text-muted-foreground">Justificações Aprovadas</p>
+                <p className="text-xl font-bold text-emerald-600 mt-0.5">
+                  {(attendanceOverview?.justifications || []).filter((j: any) => j.status === "approved").length}
+                </p>
+              </div>
+            </div>
+
+            {filteredAttendance.length === 0 ? (
+              <p className="text-xs text-muted-foreground text-center py-4">
+                Sem registos de presença para os filtros selecionados.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b bg-muted/40">
+                      <th className="text-left p-2.5 font-medium text-muted-foreground">Estudante</th>
+                      <th className="text-left p-2.5 font-medium text-muted-foreground">Disciplina</th>
+                      <th className="text-left p-2.5 font-medium text-muted-foreground">Aula</th>
+                      <th className="text-center p-2.5 font-medium text-muted-foreground">Duração</th>
+                      <th className="text-center p-2.5 font-medium text-muted-foreground">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredAttendance.slice(0, 25).map((r: any) => {
+                      const meta = ATTENDANCE_STATUS_META[r.status as keyof typeof ATTENDANCE_STATUS_META] || ATTENDANCE_STATUS_META.absent;
+                      return (
+                        <tr key={r.id} className="border-b last:border-0">
+                          <td className="p-2.5 font-medium">{r.studentName}</td>
+                          <td className="p-2.5">{r.subjectName}</td>
+                          <td className="p-2.5">{r.sessionTitle}</td>
+                          <td className="p-2.5 text-center">{r.duration_minutes ? `${r.duration_minutes} min` : "—"}</td>
+                          <td className="p-2.5 text-center">
+                            <Badge variant="outline" className={`text-[10px] ${meta.badgeClass}`}>
+                              {meta.label}
+                            </Badge>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </motion.div>
     </DashboardLayout>
   );
 }

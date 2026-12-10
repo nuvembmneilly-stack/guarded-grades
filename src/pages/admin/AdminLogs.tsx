@@ -1,7 +1,9 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageHeader } from "@/components/dashboard/StatsCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { LogIn, LogOut, AlertTriangle, Eye, Users, TrendingUp } from "lucide-react";
+import { useState } from "react";
+import { LogIn, LogOut, AlertTriangle, Eye, Users, TrendingUp, ShieldCheck } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { formatDistanceToNow } from "date-fns";
@@ -108,6 +110,38 @@ export default function AdminLogs() {
     },
   });
 
+  const { data: attendanceAuditLogs = [] } = useQuery({
+    queryKey: ["admin-attendance-audit-logs"],
+    queryFn: async () => {
+      const { data: rows } = await (supabase as any)
+        .from("attendance_audit_logs")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (!rows?.length) return [];
+
+      const userIds = Array.from(
+        new Set(rows.flatMap((r: any) => [r.student_id, r.actor_id]).filter(Boolean))
+      ) as string[];
+      const subjectIds = Array.from(new Set(rows.map((r: any) => r.subject_id).filter(Boolean))) as string[];
+
+      const [{ data: profs }, { data: subs }] = await Promise.all([
+        userIds.length ? supabase.from("profiles").select("id, full_name").in("id", userIds) : Promise.resolve({ data: [] }),
+        subjectIds.length ? supabase.from("subjects").select("id, name").in("id", subjectIds) : Promise.resolve({ data: [] }),
+      ]);
+
+      const profMap = Object.fromEntries((profs || []).map((p: any) => [p.id, p.full_name]));
+      const subMap = Object.fromEntries((subs || []).map((s: any) => [s.id, s.name]));
+
+      return rows.map((r: any) => ({
+        ...r,
+        studentName: r.student_id ? profMap[r.student_id] || r.student_id : "—",
+        actorName: r.actor_id ? profMap[r.actor_id] || "Sistema" : "Sistema",
+        subjectName: r.subject_id ? subMap[r.subject_id] || "Geral" : "Geral",
+      }));
+    },
+  });
+
   // Compute per-user login count
   const userAccessMap: Record<string, { uid: string; name: string; email: string; count: number }> = {};
   for (const log of logs) {
@@ -172,6 +206,15 @@ export default function AdminLogs() {
         </Card>
       )}
 
+      <Tabs defaultValue="access" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="access">Logs de Acesso ({logs.length})</TabsTrigger>
+          <TabsTrigger value="attendance_audit" className="gap-1.5">
+            <ShieldCheck className="h-3.5 w-3.5" /> Auditoria de Assiduidade & Notas ({attendanceAuditLogs.length})
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="access">
       {/* Detailed log table */}
       <Card>
         <CardHeader className="pb-3">
@@ -268,6 +311,52 @@ export default function AdminLogs() {
           </div>
         </CardContent>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="attendance_audit">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Histórico de Auditoria — Presenças, Justificações, Políticas & Notas</CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="overflow-x-auto">
+                <table className="w-full">
+                  <thead>
+                    <tr className="border-b bg-muted/50">
+                      <th className="text-left p-3 text-xs font-medium text-muted-foreground">Entidade</th>
+                      <th className="text-left p-3 text-xs font-medium text-muted-foreground">Ação</th>
+                      <th className="text-left p-3 text-xs font-medium text-muted-foreground">Disciplina</th>
+                      <th className="text-left p-3 text-xs font-medium text-muted-foreground">Estudante</th>
+                      <th className="text-left p-3 text-xs font-medium text-muted-foreground">Responsável</th>
+                      <th className="text-left p-3 text-xs font-medium text-muted-foreground">Data/Hora</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {attendanceAuditLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="p-8 text-center text-sm text-muted-foreground">
+                          Sem registos de auditoria ainda.
+                        </td>
+                      </tr>
+                    ) : (
+                      attendanceAuditLogs.map((au: any) => (
+                        <tr key={au.id} className="border-b last:border-0 text-xs">
+                          <td className="p-3 font-medium">{au.entity_type}</td>
+                          <td className="p-3">{au.action}</td>
+                          <td className="p-3">{au.subjectName}</td>
+                          <td className="p-3">{au.studentName}</td>
+                          <td className="p-3">{au.actorName}</td>
+                          <td className="p-3 text-muted-foreground">{formatTimeAgo(au.created_at)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
     </DashboardLayout>
   );
 }

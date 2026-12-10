@@ -23,6 +23,7 @@ import {
   getMaputoTodayStr,
 } from "@/lib/dateTimeMaputo";
 import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 
 interface ClassFormDialogProps {
@@ -62,6 +63,10 @@ export function ClassFormDialog({
   const [classType, setClassType] = useState<ClassType>("online");
   const [meetingUrl, setMeetingUrl] = useState("");
   const [location, setLocation] = useState("");
+  const [moduleId, setModuleId] = useState<string>("__none__");
+  const [topicId, setTopicId] = useState<string>("__none__");
+  const [subjectModules, setSubjectModules] = useState<Array<{ id: string; title: string }>>([]);
+  const [subjectTopics, setSubjectTopics] = useState<Array<{ id: string; title: string; module_id: string }>>([]);
   const [status, setStatus] = useState<ClassStatus>("agendada");
 
   useEffect(() => {
@@ -80,6 +85,8 @@ export function ClassFormDialog({
       setClassType(initialSession.class_type);
       setMeetingUrl(initialSession.meeting_url || "");
       setLocation(initialSession.location || "");
+      setModuleId(initialSession.module_id || "__none__");
+      setTopicId(initialSession.topic_id || "__none__");
       setStatus(initialSession.status);
     } else {
       const defaultCourse = courses[0]?.id || "";
@@ -99,9 +106,44 @@ export function ClassFormDialog({
       setClassType("online");
       setMeetingUrl("");
       setLocation("");
+      setModuleId("__none__");
+      setTopicId("__none__");
       setStatus("agendada");
     }
   }, [open, mode, initialSession, courses, subjects, professors, isAdmin, user?.id]);
+
+  useEffect(() => {
+    if (!open || !subjectId) {
+      setSubjectModules([]);
+      setSubjectTopics([]);
+      return;
+    }
+    let active = true;
+    (async () => {
+      const { data: mods } = await (supabase as any)
+        .from("modules")
+        .select("id, title")
+        .eq("subject_id", subjectId)
+        .order("order_index");
+      if (!active) return;
+      const modList = mods || [];
+      setSubjectModules(modList);
+      const modIds = modList.map((m: any) => m.id);
+      if (modIds.length > 0) {
+        const { data: tops } = await (supabase as any)
+          .from("topics")
+          .select("id, title, module_id")
+          .in("module_id", modIds)
+          .order("order_index");
+        if (active) setSubjectTopics(tops || []);
+      } else {
+        setSubjectTopics([]);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [open, subjectId]);
 
   const availableSubjects = useMemo(() => {
     if (!courseId) return subjects;
@@ -147,6 +189,8 @@ export function ClassFormDialog({
           class_type: classType,
           meeting_url: meetingUrl,
           location,
+          module_id: moduleId === "__none__" ? null : moduleId,
+          topic_id: topicId === "__none__" ? null : topicId,
           status,
         };
         if (mode === "edit" && initialSession) {
@@ -352,6 +396,43 @@ export function ClassFormDialog({
                       <SelectItem value="cancelada">Cancelada</SelectItem>
                     </SelectContent>
                   </Select>
+                </div>
+              )}
+
+              {subjectModules.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">Módulo Associado (Opcional)</Label>
+                    <Select
+                      value={moduleId}
+                      onValueChange={(v) => {
+                        setModuleId(v);
+                        setTopicId("__none__");
+                      }}
+                    >
+                      <SelectTrigger><SelectValue placeholder="Geral da Disciplina" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">Geral da Disciplina</SelectItem>
+                        {subjectModules.map((m) => (
+                          <SelectItem key={m.id} value={m.id}>{m.title}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">Tema / Tópico (Opcional)</Label>
+                    <Select value={topicId} onValueChange={setTopicId}>
+                      <SelectTrigger><SelectValue placeholder="Nenhum tema" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">Sem tema específico</SelectItem>
+                        {subjectTopics
+                          .filter((t) => moduleId === "__none__" || t.module_id === moduleId)
+                          .map((t) => (
+                            <SelectItem key={t.id} value={t.id}>{t.title}</SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
               )}
 

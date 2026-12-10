@@ -2,10 +2,19 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageHeader } from "@/components/dashboard/StatsCard";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { CheckCircle2, XCircle, Clock, Loader2 } from "lucide-react";
+import { CheckCircle2, XCircle, Clock, Loader2, History } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
+import {
+  calculateAttendanceMetrics,
+  calculateIntegratedFinalGrade,
+  resolveEffectiveAttendancePolicy,
+  round2,
+} from "@/lib/attendanceGrading";
+import { fetchAttendancePolicies } from "@/lib/attendanceService";
+import { fetchAcademicRules } from "@/lib/curriculumService";
+import { getEffectiveAcademicRules } from "@/lib/curriculumEngine";
 
 export default function StudentResults() {
   const { user } = useAuth();
@@ -47,10 +56,37 @@ export default function StudentResults() {
       // Buscar disciplinas
       const { data: subjects } = await (supabase as any)
         .from("subjects")
-        .select("id, name, description")
+        .select("id, name, description, course_id")
         .in("id", subjectIds);
 
       if (!subjects?.length) return [];
+
+      // Buscar políticas de assiduidade, regras académicas, sessões síncronas, presenças e auditoria
+      const [
+        policies,
+        allRules,
+        { data: sessionsData },
+        { data: attendanceData },
+        { data: auditData },
+      ] = await Promise.all([
+        fetchAttendancePolicies(),
+        fetchAcademicRules(),
+        (supabase as any)
+          .from("class_sessions")
+          .select("id, subject_id, status, starts_at, ends_at, duration_minutes")
+          .in("subject_id", subjectIds),
+        (supabase as any)
+          .from("class_attendance")
+          .select("*")
+          .eq("student_id", user.id)
+          .in("subject_id", subjectIds),
+        (supabase as any)
+          .from("attendance_audit_logs")
+          .select("id, entity_type, subject_id, action, created_at, new_data")
+          .eq("student_id", user.id)
+          .order("created_at", { ascending: false })
+          .limit(30),
+      ]);
 
       // Buscar testes de cada disciplina
       const { data: tests } = await (supabase as any)
@@ -131,60 +167,119 @@ export default function StudentResults() {
         const effectiveExam =
           retakeScore !== null && retakeScore > 0 ? retakeScore : examScore;
 
-        const finalScore =
+        const evaluationsScore =
           frequency !== null && effectiveExam !== null
-            ? parseFloat(
-                (frequency * 0.4 + effectiveExam * 0.6).toFixed(2)
-              )
-            : grade.final_score ?? null;
+            ? round2(frequency * 0.4 + effectiveExam * 0.6)
+            : grade.evaluations_score ?? grade.final_score ?? null;
+
+        const policy = resolveEffectiveAttendancePolicy(policies, {
+          subjectId: subject.id,
+          courseId: subject.course_id,
+        });
+        const effRules = getEffectiveAcademicRules(allRules, subject.course_id);
+        const minPassing = effRules.min_passing_grade;
+
+        const subjectSessions = (sessionsData || []).filter((s: any) => s.subject_id === subject.id);
+        const subjectAttendance = (attendanceData || []).filter((a: any) => a.subject_id === subject.id);
+        const attMetrics = calculateAttendanceMetrics(subjectSessions, subjectAttendance, policy);
+        const hasApplicableSessions = attMetrics.applicableSessionsCount > 0 && attMetrics.possiblePoints > 0;
+
+        const integrated =
+          evaluationsScore !== null
+            ? calculateIntegratedFinalGrade({
+                evaluationsScore,
+                attendanceScore: attMetrics.attendanceScore,
+                hasApplicableSessions,
+                policy,
+              })
+            : null;
+
+        const finalScore = integrated ? integrated.finalScore : grade.final_score ?? null;
 
         const status =
           finalScore !== null
-            ? finalScore >= 10
+            ? finalScore >= minPassing
               ? "Aprovado"
               : "Reprovado"
             : "Pendente";
 
+        const attWeightPct = integrated
+          ? Math.round(integrated.effectiveAttendanceWeight * 100)
+          : hasApplicableSessions
+          ? Math.round(policy.attendance_weight * 100)
+          : 0;
+        const evalWeightPct = integrated
+          ? Math.round(integrated.effectiveEvaluationsWeight * 100)
+          : hasApplicableSessions
+          ? Math.round(policy.evaluations_weight * 100)
+          : 100;
+
+        const subjectAudit = (auditData || []).filter((au: any) => au.subject_id === subject.id).slice(0, 5);
+
         return {
           id: subject.id,
           name: subject.name,
+          minPassing,
+          attMetrics,
+          evaluationsScore,
+          integrated,
+          attWeightPct,
+          evalWeightPct,
+          subjectAudit,
           assessments: [
+            {
+              label: "Assiduidade nas Aulas Síncronas",
+              score: attMetrics.attendanceScore,
+              weight: `${attWeightPct}%`,
+              type: "attendance",
+              highlight: true,
+              badgeText: "Assiduidade",
+            },
             {
               label: "Teste 1",
               score: t1,
-              weight: "33%",
+              weight: "33% da Freq.",
               type: "test",
             },
             {
               label: "Teste 2",
               score: t2,
-              weight: "33%",
+              weight: "33% da Freq.",
               type: "test",
             },
             {
               label: "Trabalho de Campo",
               score: t3,
-              weight: "33%",
+              weight: "33% da Freq.",
               type: "fieldwork",
             },
             {
               label: "Frequência",
               score: frequency,
-              weight: "40%",
+              weight: "40% das Aval.",
               type: "frequency",
               highlight: true,
+              badgeText: "Frequência",
             },
             {
               label: "Exame",
               score: examScore,
-              weight: "60%",
+              weight: "60% das Aval.",
               type: "exam",
             },
             {
               label: "Recorrência",
               score: retakeScore,
-              weight: "60%",
+              weight: "60% das Aval.",
               type: "retake",
+            },
+            {
+              label: "Componente Outras Avaliações",
+              score: evaluationsScore,
+              weight: `${evalWeightPct}%`,
+              type: "evaluations",
+              highlight: true,
+              badgeText: "Avaliações",
             },
           ],
           finalScore,
@@ -289,11 +384,13 @@ export default function StudentResults() {
           <Card key={subject.id} className="mb-6">
             <CardContent className="p-0">
               {/* Cabeçalho da disciplina */}
-              <div className="p-4 border-b bg-muted/10 flex justify-between items-center">
+              <div className="p-4 border-b bg-muted/10 flex flex-wrap justify-between items-center gap-3">
                 <div>
                   <h3 className="font-semibold text-lg">{subject.name}</h3>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Frequência × 40% + Exame × 60%
+                    {subject.integrated
+                      ? subject.integrated.explanation
+                      : `Composição: Assiduidade (${subject.attWeightPct}%) + Outras Avaliações (${subject.evalWeightPct}%)`}
                   </p>
                 </div>
                 <div className="text-right">
@@ -369,7 +466,7 @@ export default function StudentResults() {
                             )}
                             {a.highlight && (
                               <Badge className="ml-2 text-[9px] bg-blue-100 text-blue-700 border-0">
-                                Frequência
+                                {a.badgeText || "Frequência"}
                               </Badge>
                             )}
                           </td>
@@ -426,13 +523,40 @@ export default function StudentResults() {
                 </table>
               </div>
 
-              {/* Fórmula de cálculo */}
-              <div className="p-3 bg-muted/20 border-t">
-                <p className="text-xs text-muted-foreground text-center">
-                  <strong>Fórmula:</strong> Frequência = (T1 + T2 + T3) ÷ 3 &nbsp;|&nbsp;
-                  Nota Final = Frequência × 40% + Exame × 60% &nbsp;|&nbsp;
-                  <strong>Aprovação ≥ 10 valores</strong>
-                </p>
+              {/* Fórmula de cálculo e composição 30/70 */}
+              <div className="p-3.5 bg-muted/20 border-t space-y-2">
+                <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-muted-foreground">
+                  <span>
+                    <strong>Assiduidade ({subject.attWeightPct}%):</strong>{" "}
+                    {subject.attMetrics?.attendanceScore !== null
+                      ? `${subject.attMetrics.attendanceScore}/20 (${subject.attMetrics.earnedPoints}/${subject.attMetrics.possiblePoints} pts)`
+                      : "Sem aulas síncronas aplicáveis"}
+                  </span>
+                  <span>|</span>
+                  <span>
+                    <strong>Outras Avaliações ({subject.evalWeightPct}%):</strong>{" "}
+                    {subject.evaluationsScore !== null ? `${subject.evaluationsScore}/20` : "Pendente"}
+                  </span>
+                  <span>|</span>
+                  <span>
+                    <strong>Aprovação ≥ {subject.minPassing} valores</strong>
+                  </span>
+                </div>
+                {subject.subjectAudit?.length > 0 && (
+                  <div className="pt-2 border-t text-[11px] text-muted-foreground">
+                    <p className="font-medium flex items-center gap-1 mb-1">
+                      <History className="h-3 w-3" /> Histórico recente de alterações:
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {subject.subjectAudit.map((au: any) => (
+                        <span key={au.id} className="rounded border bg-background px-2 py-0.5">
+                          {au.entity_type === "grades" ? "Nota" : "Assiduidade"} ({au.action}) ·{" "}
+                          {new Date(au.created_at).toLocaleDateString("pt-PT")}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>

@@ -17,6 +17,9 @@ export interface ClassSessionRecord {
   class_type: ClassType;
   meeting_url: string | null;
   location: string | null;
+  module_id?: string | null;
+  topic_id?: string | null;
+  is_published?: boolean;
   status: ClassStatus;
   cancelled_at: string | null;
   cancel_reason: string | null;
@@ -54,6 +57,9 @@ export interface ClassFormPayload {
   class_type: ClassType;
   meeting_url?: string;
   location?: string;
+  module_id?: string | null;
+  topic_id?: string | null;
+  is_published?: boolean;
   status?: ClassStatus;
 }
 
@@ -227,6 +233,9 @@ function buildClassSessionDbPayload(payload: ClassFormPayload, createdBy?: strin
     class_type: payload.class_type,
     meeting_url: payload.meeting_url?.trim() || null,
     location: payload.location?.trim() || null,
+    module_id: payload.module_id || null,
+    topic_id: payload.topic_id || null,
+    is_published: payload.is_published ?? true,
     status: payload.status || "agendada",
     ...(createdBy ? { created_by: createdBy } : {}),
   };

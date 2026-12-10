@@ -1,16 +1,22 @@
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageHeader } from "@/components/dashboard/StatsCard";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Plus, BookOpen, Users, FolderOpen } from "lucide-react";
+import { ArrowLeft, Users, FolderOpen, Settings2 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
+import { SubjectLmsWorkspace } from "@/components/lms/SubjectLmsWorkspace";
 
 export default function ProfessorSubjects() {
   const { user, roles } = useAuth();
   const isAdmin = roles.includes("admin");
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
 
   const { data: subjects = [], isLoading } = useQuery({
     queryKey: ["professor-subjects-page", user?.id, isAdmin],
@@ -32,11 +38,43 @@ export default function ProfessorSubjects() {
     enabled: !!user,
   });
 
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const subId = params.get("subject");
+    if (subId && subjects.some((s: any) => s.id === subId)) {
+      setSelectedSubjectId(subId);
+    }
+  }, [location.search, subjects]);
+
+  if (selectedSubjectId) {
+    return (
+      <DashboardLayout role="professor">
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="gap-1.5"
+            onClick={() => {
+              setSelectedSubjectId(null);
+              navigate("/professor/subjects", { replace: true });
+            }}
+          >
+            <ArrowLeft className="h-4 w-4" /> Voltar às Disciplinas
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            Ative o <strong>Modo de Edição</strong> para gerir temas, secções, recursos e anúncios
+          </span>
+        </div>
+        <SubjectLmsWorkspace subjectId={selectedSubjectId} canEdit={true} />
+      </DashboardLayout>
+    );
+  }
+
   return (
     <DashboardLayout role="professor">
       <PageHeader
         title={isAdmin ? "Disciplinas (Gestão Docente)" : "Minhas Disciplinas"}
-        subtitle={isAdmin ? "Visualização global de todas as disciplinas da plataforma" : "Gerir disciplinas atribuídas"}
+        subtitle={isAdmin ? "Visualização global e edição LMS de todas as disciplinas" : "Clique numa disciplina para gerir temas, recursos e modo de edição LMS"}
       />
       {isLoading ? (
         <p className="text-sm text-muted-foreground">A carregar...</p>
@@ -48,7 +86,14 @@ export default function ProfessorSubjects() {
             const defaultImage = "https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?auto=format&fit=crop&w=900&q=80";
             const coverImage = (s.cover_image && s.cover_image.trim() !== "") ? s.cover_image : defaultImage;
             return (
-              <Card key={s.id} className="overflow-hidden hover:shadow-elevated transition-shadow cursor-pointer">
+              <Card
+                key={s.id}
+                onClick={() => {
+                  setSelectedSubjectId(s.id);
+                  navigate(`/professor/subjects?subject=${s.id}`, { replace: true });
+                }}
+                className="overflow-hidden hover:shadow-elevated transition-shadow cursor-pointer"
+              >
                 <div className="relative h-32 w-full bg-slate-900">
                   <img src={coverImage} alt={s.name} className="h-full w-full object-cover" />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
@@ -65,6 +110,9 @@ export default function ProfessorSubjects() {
                     <span className="flex items-center gap-1 font-medium"><Users className="h-3.5 w-3.5 text-blue-500" /> {s.studentCount} estudantes</span>
                     <span className="flex items-center gap-1 font-medium"><FolderOpen className="h-3.5 w-3.5 text-amber-500" /> {s.moduleCount} módulos</span>
                   </div>
+                  <Button size="sm" variant="outline" className="w-full gap-1.5 text-xs">
+                    <Settings2 className="h-3.5 w-3.5" /> Abrir Ambiente & Modo de Edição
+                  </Button>
                 </CardContent>
               </Card>
             );

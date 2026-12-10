@@ -83,16 +83,9 @@ export default function AdminStudents() {
         .select("*")
         .in("id", ids);
 
-      const usersRes = await (supabase as any)
-        .from("users_view")
-        .select("id, email")
-        .in("id", ids);
-
-      const users = usersRes.data || [];
-
       return (profiles ?? []).map((p: any) => ({
         ...p,
-        email: users.find((u: any) => u.id === p.id)?.email || p.email || "—",
+        email: p.email || "—",
       }));
     },
   });

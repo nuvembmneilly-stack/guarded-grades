@@ -5,7 +5,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Calendar, Clock, ExternalLink, Eye, Video } from "lucide-react";
+import { Calendar, Clock, ExternalLink, Eye, Video, UserCheck } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
@@ -23,6 +23,8 @@ import {
   formatMaputoTime,
 } from "@/lib/dateTimeMaputo";
 import { ClassDetailModal } from "@/components/classes/ClassDetailModal";
+import { StudentAttendancePanel } from "@/components/classes/StudentAttendancePanel";
+import { ATTENDANCE_STATUS_META, logPendingClassJoinClick } from "@/lib/attendanceService";
 
 export default function StudentClasses() {
   const { user } = useAuth();
@@ -34,6 +36,22 @@ export default function StudentClasses() {
     queryFn: fetchClassSessions,
     enabled: !!user,
     refetchInterval: 60000,
+  });
+
+  const { data: myAttendanceMap = {} } = useQuery({
+    queryKey: ["student-class-attendance-map", user?.id],
+    queryFn: async () => {
+      const { data } = await (supabase as any)
+        .from("class_attendance")
+        .select("class_session_id, status, verification_source")
+        .eq("student_id", user!.id);
+      const map: Record<string, { status: string; verification_source: string }> = {};
+      (data || []).forEach((r: any) => {
+        map[r.class_session_id] = r;
+      });
+      return map;
+    },
+    enabled: !!user,
   });
 
   const { data: videoMaterials = [], isLoading: loadingVideos } = useQuery({
@@ -89,23 +107,28 @@ export default function StudentClasses() {
       />
 
       <Tabs defaultValue="scheduled" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="scheduled">Aulas Agendadas ({scheduledClasses.length})</TabsTrigger>
+        <TabsList className="flex flex-wrap h-auto">
+          <TabsTrigger value="scheduled">Aulas Agendadas ({scheduledClasses.filter((s) => s.status !== "concluida").length})</TabsTrigger>
+          <TabsTrigger value="completed">Aulas Realizadas ({scheduledClasses.filter((s) => s.status === "concluida").length})</TabsTrigger>
           <TabsTrigger value="recorded">Vídeos Gravados ({videoMaterials.length})</TabsTrigger>
+          <TabsTrigger value="attendance" className="gap-1.5">
+            <UserCheck className="h-3.5 w-3.5" /> Minha Assiduidade
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="scheduled" className="space-y-3">
           {loadingScheduled && <p className="text-sm text-muted-foreground">A carregar aulas...</p>}
-          {!loadingScheduled && scheduledClasses.length === 0 && (
+          {!loadingScheduled && scheduledClasses.filter((s) => s.status !== "concluida").length === 0 && (
             <Card>
               <CardContent className="p-8 text-center text-muted-foreground">
                 Nenhuma aula agendada disponível para as tuas disciplinas.
               </CardContent>
             </Card>
           )}
-          {scheduledClasses.map((s) => {
+          {scheduledClasses.filter((s) => s.status !== "concluida").map((s) => {
             const meta = CLASS_STATUS_META[s.status] || CLASS_STATUS_META.agendada;
             const hasJoin = s.status !== "cancelada" && isValidExternalMeetingUrl(s.meeting_url);
+            const att = myAttendanceMap[s.id];
             return (
               <Card key={s.id} className="hover:shadow-elevated transition-shadow">
                 <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -118,6 +141,16 @@ export default function StudentClasses() {
                       <Badge variant="secondary" className="text-[10px]">
                         {CLASS_TYPE_LABELS[s.class_type]}
                       </Badge>
+                      {att && (
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] ${ATTENDANCE_STATUS_META[att.status as keyof typeof ATTENDANCE_STATUS_META]?.badgeClass || ""}`}
+                        >
+                          {att.verification_source === "pending_join_click"
+                            ? "Acesso registado (aguarda confirmação)"
+                            : ATTENDANCE_STATUS_META[att.status as keyof typeof ATTENDANCE_STATUS_META]?.label}
+                        </Badge>
+                      )}
                     </div>
                     <p className="text-xs text-muted-foreground">
                       {s.subject_name} · {s.professor_name}
@@ -138,7 +171,20 @@ export default function StudentClasses() {
                     </Button>
                     {hasJoin && (
                       <Button variant="default" size="sm" className="gap-1 text-xs" asChild>
-                        <a href={s.meeting_url!} target="_blank" rel="noopener noreferrer">
+                        <a
+                          href={s.meeting_url!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => {
+                            if (user?.id) {
+                              logPendingClassJoinClick({
+                                classSessionId: s.id,
+                                subjectId: s.subject_id,
+                                studentId: user.id,
+                              }).catch(() => undefined);
+                            }
+                          }}
+                        >
                           <Video className="h-3.5 w-3.5" /> Participar na Aula <ExternalLink className="h-3 w-3" />
                         </a>
                       </Button>
@@ -148,6 +194,46 @@ export default function StudentClasses() {
               </Card>
             );
           })}
+        </TabsContent>
+
+        <TabsContent value="completed" className="space-y-3">
+          {scheduledClasses.filter((s) => s.status === "concluida").length === 0 ? (
+            <Card>
+              <CardContent className="p-8 text-center text-muted-foreground">
+                Nenhuma aula concluída registada ainda.
+              </CardContent>
+            </Card>
+          ) : (
+            scheduledClasses
+              .filter((s) => s.status === "concluida")
+              .map((s) => {
+                const att = myAttendanceMap[s.id];
+                const attMeta = att
+                  ? ATTENDANCE_STATUS_META[att.status as keyof typeof ATTENDANCE_STATUS_META]
+                  : ATTENDANCE_STATUS_META.absent;
+                return (
+                  <Card key={s.id}>
+                    <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-sm font-semibold">{s.title}</h4>
+                          <Badge variant="outline" className={`text-[10px] ${attMeta.badgeClass}`}>
+                            {att?.verification_source === "pending_join_click" ? "Aguarda confirmação" : attMeta.label}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {s.subject_name} · {formatMaputoDate(s.starts_at)} ({formatMaputoTime(s.starts_at)}–
+                          {formatMaputoTime(s.ends_at)})
+                        </p>
+                      </div>
+                      <Button variant="outline" size="sm" className="gap-1 text-xs" onClick={() => setSelectedSession(s)}>
+                        <Eye className="h-3.5 w-3.5" /> Detalhes
+                      </Button>
+                    </CardContent>
+                  </Card>
+                );
+              })
+          )}
         </TabsContent>
 
         <TabsContent value="recorded" className="space-y-3">
@@ -183,6 +269,10 @@ export default function StudentClasses() {
               </CardContent>
             </Card>
           ))}
+        </TabsContent>
+
+        <TabsContent value="attendance">
+          <StudentAttendancePanel sessions={scheduledClasses} />
         </TabsContent>
       </Tabs>
 

@@ -6,16 +6,24 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
-import { AlertTriangle, Clock, Shield, Send, Camera, CameraOff, User, Eye, Upload, FileText, CheckCircle2, Sparkles } from "lucide-react";
+import { AlertTriangle, Clock, Shield, Send, Camera, CameraOff, User, Eye, Upload, FileText, CheckCircle2, Sparkles, AlignLeft } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { getTabSwitchAction } from "@/lib/examAntiCheat";
+import { getTabSwitchAction, shouldCountTabSwitch, type TabSwitchTrackerState } from "@/lib/examAntiCheat";
 import { shouldCaptureExamPhoto } from "@/lib/examPhotoSchedule";
 import { compareFaces, detectFaceCountAndGeometry } from "@/lib/faceVerification";
 import { logProctoringEvent } from "@/lib/proctoringEvents";
 import { getPlatformSettings } from "@/lib/platformSettings";
+import {
+  calculateInitialSubmissionScore,
+  getOptionText,
+  getQuestionPoints,
+  getQuestionText,
+  isOpenEndedQuestion,
+} from "@/lib/assessmentScoring";
 
 export default function ExamSession() {
   const { testId, id } = useParams<{ testId: string; id: string }>();
@@ -36,6 +44,7 @@ export default function ExamSession() {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [currentQ, setCurrentQ] = useState(0);
   const [submitted, setSubmitted] = useState(false);
+  const [submittedHasOpen, setSubmittedHasOpen] = useState(false);
   const [terminated, setTerminated] = useState(false);
   const [testInfo, setTestInfo] = useState<any>(null);
   const [tabSwitches, setTabSwitches] = useState(0);
@@ -61,8 +70,10 @@ export default function ExamSession() {
   const [faceMatchStatus, setFaceMatchStatus] = useState<"matched" | "warning" | "mismatch" | "no_face">("matched");
   const [faceMatchLabel, setFaceMatchLabel] = useState<string>("Validação Facial Ativa");
   const tabSwitchesRef = useRef(0);
+  const tabAwayStateRef = useRef<TabSwitchTrackerState>({ isAway: false, lastSwitchAt: 0 });
   const photoCaptureRef = useRef(0);
   const prevFrameDataRef = useRef<Uint8ClampedArray | null>(null);
+  const capturePhotoRef = useRef<(reason?: string, force?: boolean) => Promise<void>>(async () => {});
 
   // Callback Ref para ligar a transmissão ao elemento <video> imediatamente assim que ele é montado na DOM
   const setVideoRef = useCallback((node: HTMLVideoElement | null) => {
@@ -339,7 +350,6 @@ export default function ExamSession() {
         const insertPayload: Record<string, any> = {
           student_id: user.id,
           test_id: examId,
-          exam_id: examId,
           photo_url: photoUrl,
           similarity_score: faceComparison.score,
           match_status: faceComparison.status,
@@ -369,6 +379,10 @@ export default function ExamSession() {
       setPhotoStatus("idle");
     }
   }, [user, examId, toast, referencePhotoUrl]);
+
+  useEffect(() => {
+    capturePhotoRef.current = capturePhoto;
+  }, [capturePhoto]);
 
   useEffect(() => {
     if (step === "camera-check" && cameraStatus === "idle") {
@@ -428,36 +442,43 @@ export default function ExamSession() {
     if (step !== "exam" || !user?.id || !examId) return;
 
     const registerTabSwitch = () => {
+      const now = Date.now();
+      if (!shouldCountTabSwitch(tabAwayStateRef.current, now)) {
+        return;
+      }
+
+      tabAwayStateRef.current = { isAway: true, lastSwitchAt: now };
+
       const action = getTabSwitchAction(tabSwitchesRef.current, maxTabSwitches);
       tabSwitchesRef.current = action.nextCount;
       setTabSwitches(action.nextCount);
       setShowWarning(true);
       setTimeout(() => setShowWarning(false), 3000);
 
-      capturePhoto(`saída de aba (${action.nextCount}/${maxTabSwitches})`, true);
+      capturePhotoRef.current(`saída de aba (${action.nextCount}/${maxTabSwitches})`, true);
 
-      // Registo de evento de proctoring: Mudança de Separador e Saída do Modo de Exame
+      // Registo único por mudança real de separador / janela
       logProctoringEvent(
         user.id,
         examId,
         "mudanca_separador",
         `Mudança de separador/janela detetada (${action.nextCount}/${maxTabSwitches})`
       );
-      logProctoringEvent(
-        user.id,
-        examId,
-        "saida_modo_exame",
-        "Ecrã de exame perdeu o foco ou o modo de ecrã inteiro foi alterado"
-      );
 
       // Sincronizar em tempo real com exam_results para o monitor do professor ver imediatamente
-      (supabase as any).from("exam_results").upsert({
-        student_id: user.id,
-        test_id: examId,
-        tab_switches: action.nextCount,
-        status: action.shouldTerminate ? "terminated" : "in_progress",
-        finished_at: action.shouldTerminate ? new Date().toISOString() : undefined,
-      }, { onConflict: "student_id,test_id" }).catch(() => undefined);
+      (supabase as any)
+        .from("exam_results")
+        .upsert(
+          {
+            student_id: user.id,
+            test_id: examId,
+            tab_switches: action.nextCount,
+            status: action.shouldTerminate ? "terminated" : "in_progress",
+            finished_at: action.shouldTerminate ? new Date().toISOString() : undefined,
+          },
+          { onConflict: "student_id,test_id" }
+        )
+        .then(undefined, () => undefined);
 
       if (action.shouldTerminate) {
         setTerminated(true);
@@ -466,19 +487,22 @@ export default function ExamSession() {
       } else {
         toast({ title: action.message, description: "Saída da aba detectada!", variant: "destructive" });
       }
-
-      (supabase as any).from("activity_logs").insert({
-        user_id: user.id,
-        action: "tab_switch",
-        details: { test_id: examId, count: action.nextCount, max_tab_switches: maxTabSwitches },
-      }).catch(() => undefined);
     };
 
     const handleVisibility = () => {
-      if (document.hidden) registerTabSwitch();
+      if (document.hidden) {
+        registerTabSwitch();
+      } else if (document.hasFocus()) {
+        tabAwayStateRef.current.isAway = false;
+      }
     };
     const handleBlur = () => {
       registerTabSwitch();
+    };
+    const handleFocus = () => {
+      if (!document.hidden) {
+        tabAwayStateRef.current.isAway = false;
+      }
     };
 
     // Deteção de Abandono de Página (unloading/closing tab)
@@ -493,16 +517,18 @@ export default function ExamSession() {
 
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("blur", handleBlur);
+    window.addEventListener("focus", handleFocus);
     window.addEventListener("beforeunload", handleUnload);
     window.addEventListener("pagehide", handleUnload);
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("focus", handleFocus);
       window.removeEventListener("beforeunload", handleUnload);
       window.removeEventListener("pagehide", handleUnload);
     };
-  }, [step, toast, maxTabSwitches, examId, user, stopWebcam, capturePhoto]);
+  }, [step, toast, maxTabSwitches, examId, user, stopWebcam]);
 
   // Anti-cheat: bloquear e registar copiar, colar e atalhos de sessão anormal
   useEffect(() => {
@@ -555,15 +581,17 @@ export default function ExamSession() {
       }
     };
 
+    const handleContextMenu = (e: Event) => e.preventDefault();
+
     document.addEventListener("copy", handleCopy);
     document.addEventListener("paste", handlePaste);
-    document.addEventListener("contextmenu", (e) => e.preventDefault());
+    document.addEventListener("contextmenu", handleContextMenu);
     document.addEventListener("keydown", blockKeys);
 
     return () => {
       document.removeEventListener("copy", handleCopy);
       document.removeEventListener("paste", handlePaste);
-      document.removeEventListener("contextmenu", (e) => e.preventDefault());
+      document.removeEventListener("contextmenu", handleContextMenu);
       document.removeEventListener("keydown", blockKeys);
     };
   }, [step, user, examId, toast]);
@@ -686,24 +714,58 @@ export default function ExamSession() {
       return;
     }
 
-    let score = 0;
-    const maxScore = questions.length;
-    for (const q of questions) {
-      const selectedId = answers[q.id];
-      const correct = q.question_options?.find((o: any) => o.is_correct);
-      if (selectedId && correct && selectedId === correct.id) score += 1;
+    const answerRows = questions
+      .filter((q) => {
+        const val = answers[q.id];
+        return typeof val === "string" && val.trim() !== "";
+      })
+      .map((q) => {
+        const val = answers[q.id];
+        const openQ = isOpenEndedQuestion(q);
+        return {
+          student_id: user.id,
+          question_id: q.id,
+          test_id: examId,
+          selected_option_id: openQ ? null : val,
+          text_answer: openQ ? val.trim() : null,
+          answered_at: new Date().toISOString(),
+        };
+      });
+
+    if (answerRows.length > 0) {
+      const { error: ansErr } = await (supabase as any)
+        .from("student_answers")
+        .upsert(answerRows, { onConflict: "student_id,question_id" });
+      if (ansErr) {
+        console.warn("Aviso ao guardar respostas individuais:", ansErr.message);
+      }
     }
+
+    const { autoScore, maxScore, hasOpenQuestions } = calculateInitialSubmissionScore(
+      questions,
+      answers
+    );
+
     await (supabase as any).from("exam_results").upsert({
       student_id: user.id,
       test_id: examId,
-      score,
+      score: autoScore,
       max_score: maxScore,
       tab_switches: tabSwitches,
       status: "completed",
+      manual_grading_pending: hasOpenQuestions,
+      finished_at: new Date().toISOString(),
     }, { onConflict: "student_id,test_id" });
+
     stopWebcam();
+    setSubmittedHasOpen(hasOpenQuestions);
     setSubmitted(true);
-    toast({ title: "Teste submetido!", description: `Resultado: ${score}/${maxScore}` });
+    toast({
+      title: "Avaliação submetida!",
+      description: hasOpenQuestions
+        ? `Respostas guardadas. Parte objetiva: ${autoScore}/${maxScore} pt (perguntas abertas aguardam correção).`
+        : `Resultado: ${autoScore}/${maxScore} pontos`,
+    });
   };
 
   // ===== ECRÃ DE VERIFICAÇÃO DA CÂMERA =====
@@ -843,8 +905,12 @@ export default function ExamSession() {
       <div className="min-h-screen flex items-center justify-center bg-background p-4">
         <Card className="max-w-md w-full text-center p-8">
           <Shield className="h-16 w-16 text-secondary mx-auto mb-4" />
-          <h2 className="text-2xl font-bold mb-2">Teste Concluído!</h2>
-          <p className="text-muted-foreground mb-4">As tuas respostas foram submetidas.</p>
+          <h2 className="text-2xl font-bold mb-2">Avaliação Concluída!</h2>
+          <p className="text-muted-foreground mb-4">
+            {submittedHasOpen
+              ? "As tuas respostas foram submetidas com sucesso. As perguntas abertas serão corrigidas pelo docente."
+              : "As tuas respostas foram submetidas."}
+          </p>
           <Button onClick={() => navigate("/student/results")}>Ver Resultados</Button>
         </Card>
       </div>
@@ -988,7 +1054,17 @@ export default function ExamSession() {
         ) : q ? (
           <Card className="shadow-md">
             <CardContent className="p-6">
-              <h3 className="text-lg font-semibold mb-4">{q.title || q.question_text}</h3>
+              <div className="flex items-start justify-between gap-3 mb-4">
+                <h3 className="text-lg font-semibold">{getQuestionText(q)}</h3>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Badge variant="secondary" className="text-[10px]">
+                    {isOpenEndedQuestion(q) ? "Pergunta Aberta" : "Múltipla Escolha"}
+                  </Badge>
+                  <Badge variant="outline" className="text-[10px]">
+                    {getQuestionPoints(q)} pt
+                  </Badge>
+                </div>
+              </div>
               
               {/* Exibição de imagem associada à questão caso exista */}
               {(q.image_url || q.image || q.media_url || q.photo_url || q.attachment_url) && (
@@ -1004,19 +1080,48 @@ export default function ExamSession() {
                 </div>
               )}
 
-              <RadioGroup value={answers[q.id] || ""} onValueChange={v => {
-                setAnswers(prev => ({ ...prev, [q.id]: v }));
-                capturePhoto("resposta à pergunta");
-              }}>
-                <div className="space-y-3">
-                  {q.question_options?.map((opt: any) => (
-                    <div key={opt.id} className={`flex items-center space-x-3 p-3 rounded-lg border cursor-pointer transition-colors ${answers[q.id] === opt.id ? "border-primary bg-primary/5" : "hover:bg-muted/50"}`}>
-                      <RadioGroupItem value={opt.id} id={opt.id} />
-                      <Label htmlFor={opt.id} className="cursor-pointer flex-1">{opt.text || opt.option_text}</Label>
-                    </div>
-                  ))}
+              {isOpenEndedQuestion(q) ? (
+                <div className="space-y-2">
+                  <Label htmlFor={`open-answer-${q.id}`} className="text-xs text-muted-foreground flex items-center gap-1.5">
+                    <AlignLeft className="h-3.5 w-3.5 text-primary" />
+                    Escreve a tua resposta com clareza no campo abaixo:
+                  </Label>
+                  <Textarea
+                    id={`open-answer-${q.id}`}
+                    rows={6}
+                    style={{ userSelect: "text" }}
+                    className="select-text text-sm leading-relaxed"
+                    placeholder="Escreve a tua resposta detalhada aqui..."
+                    value={answers[q.id] || ""}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAnswers((prev) => ({ ...prev, [q.id]: val }));
+                    }}
+                    onBlur={() => {
+                      if (answers[q.id]?.trim()) {
+                        capturePhoto("resposta à pergunta aberta");
+                      }
+                    }}
+                  />
+                  <p className="text-[11px] text-muted-foreground text-right">
+                    {(answers[q.id] || "").length} caracteres
+                  </p>
                 </div>
-              </RadioGroup>
+              ) : (
+                <RadioGroup value={answers[q.id] || ""} onValueChange={v => {
+                  setAnswers(prev => ({ ...prev, [q.id]: v }));
+                  capturePhoto("resposta à pergunta");
+                }}>
+                  <div className="space-y-3">
+                    {q.question_options?.map((opt: any) => (
+                      <div key={opt.id} className={`flex items-center space-x-3 p-3 rounded-lg border cursor-pointer transition-colors ${answers[q.id] === opt.id ? "border-primary bg-primary/5" : "hover:bg-muted/50"}`}>
+                        <RadioGroupItem value={opt.id} id={opt.id} />
+                        <Label htmlFor={opt.id} className="cursor-pointer flex-1">{getOptionText(opt)}</Label>
+                      </div>
+                    ))}
+                  </div>
+                </RadioGroup>
+              )}
             </CardContent>
           </Card>
         ) : (

@@ -9,14 +9,18 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Plus, Clock, Shield, Trash2, ChevronDown, ChevronUp, CheckCircle2, FileText, AlertCircle } from "lucide-react";
+import { Plus, Clock, Shield, Trash2, ChevronDown, ChevronUp, CheckCircle2, FileText, AlertCircle, AlignLeft, ClipboardCheck } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
-
-interface Option { text: string; isCorrect: boolean; }
-interface Question { title: string; points: number; options: Option[]; }
+import {
+  QuestionBuilderList,
+  createEmptyDraftQuestion,
+  type DraftQuestion,
+} from "@/components/assessments/QuestionBuilderList";
+import { AssessmentAnswersReviewDialog } from "@/components/assessments/AssessmentAnswersReviewDialog";
+import { getOptionText, getQuestionText, isOpenEndedQuestion } from "@/lib/assessmentScoring";
 
 export default function ProfessorExams() {
   const { user, roles } = useAuth();
@@ -24,20 +28,10 @@ export default function ProfessorExams() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [expandedExam, setExpandedExam] = useState<string | null>(null);
+  const [reviewExam, setReviewExam] = useState<any | null>(null);
   const [examType, setExamType] = useState<"exam" | "retake" | "external">("exam");
   const [form, setForm] = useState({ title: "", description: "", subjectId: "", duration: "120", startDate: "", endDate: "" });
-  const [questions, setQuestions] = useState<Question[]>([
-    {
-      title: "",
-      points: 2,
-      options: [
-        { text: "", isCorrect: true },
-        { text: "", isCorrect: false },
-        { text: "", isCorrect: false },
-        { text: "", isCorrect: false }
-      ]
-    }
-  ]);
+  const [questions, setQuestions] = useState<DraftQuestion[]>([createEmptyDraftQuestion(2)]);
 
   // Carregar disciplinas atribuídas ao docente (ou todas caso seja Administrador)
   const { data: subjects = [] } = useQuery({
@@ -76,7 +70,7 @@ export default function ProfessorExams() {
       const subIds = (subjects as any[]).map((s: any) => s.id);
       let query = (supabase as any)
         .from("tests")
-        .select("*, subjects(name), questions(id, title, points, question_options(id, text, is_correct))")
+        .select("*, subjects(name), questions(id, title, question_text, question_type, points, order_index, question_options(id, text, option_text, is_correct, order_index))")
         .eq("test_type", "exam")
         .order("created_at", { ascending: false });
 
@@ -97,42 +91,6 @@ export default function ProfessorExams() {
     },
     enabled: !!user,
   });
-
-  const addQuestion = () => {
-    setQuestions([
-      ...questions,
-      {
-        title: "",
-        points: 2,
-        options: [
-          { text: "", isCorrect: true },
-          { text: "", isCorrect: false },
-          { text: "", isCorrect: false },
-          { text: "", isCorrect: false }
-        ]
-      }
-    ]);
-  };
-
-  const removeQuestion = (index: number) => setQuestions(questions.filter((_, i) => i !== index));
-
-  const updateQuestion = (index: number, field: string, value: any) => {
-    const updated = [...questions];
-    (updated[index] as any)[field] = value;
-    setQuestions(updated);
-  };
-
-  const updateOption = (qIndex: number, oIndex: number, text: string) => {
-    const updated = [...questions];
-    updated[qIndex].options[oIndex].text = text;
-    setQuestions(updated);
-  };
-
-  const setCorrectOption = (qIndex: number, oIndex: number) => {
-    const updated = [...questions];
-    updated[qIndex].options = updated[qIndex].options.map((o, i) => ({ ...o, isCorrect: i === oIndex }));
-    setQuestions(updated);
-  };
 
   const getExamTypeLabel = (type: string) => {
     if (type === "retake") return "Recorrência";
@@ -157,9 +115,10 @@ export default function ProfessorExams() {
         throw new Error("Adicione pelo menos uma pergunta com enunciado para o exame.");
       }
 
-      // Validar opções de cada pergunta
+      // Validar opções de cada pergunta de múltipla escolha
       for (let i = 0; i < validQuestions.length; i++) {
         const q = validQuestions[i];
+        if (q.questionType === "short_answer") continue;
         const validOpts = q.options.filter(o => o.text.trim() !== "");
         if (validOpts.length < 2) {
           throw new Error(`A Pergunta ${i + 1} precisa de pelo menos 2 opções de resposta preenchidas.`);
@@ -203,6 +162,8 @@ export default function ProfessorExams() {
         const { data: question, error: qErr } = await (supabase as any).from("questions").insert({
           test_id: exam.id,
           title: q.title.trim(),
+          question_text: q.title.trim(),
+          question_type: q.questionType,
           points: q.points || 2,
           order_index: i,
         }).select().single();
@@ -212,12 +173,15 @@ export default function ProfessorExams() {
           throw new Error(`Erro ao salvar pergunta ${i + 1}: ${qErr.message}`);
         }
 
+        if (q.questionType === "short_answer") continue;
+
         for (let j = 0; j < q.options.length; j++) {
           const o = q.options[j];
           if (!o.text.trim()) continue;
           const { error: optErr } = await (supabase as any).from("question_options").insert({
             question_id: question.id,
             text: o.text.trim(),
+            option_text: o.text.trim(),
             is_correct: o.isCorrect,
             order_index: j,
           });
@@ -235,18 +199,7 @@ export default function ProfessorExams() {
       qc.invalidateQueries({ queryKey: ["prof-exams"] });
       setOpen(false);
       setForm({ title: "", description: "", subjectId: "", duration: "120", startDate: "", endDate: "" });
-      setQuestions([
-        {
-          title: "",
-          points: 2,
-          options: [
-            { text: "", isCorrect: true },
-            { text: "", isCorrect: false },
-            { text: "", isCorrect: false },
-            { text: "", isCorrect: false }
-          ]
-        }
-      ]);
+      setQuestions([createEmptyDraftQuestion(2)]);
       toast({ title: "Exame criado com sucesso!", description: "O exame supervisionado já está configurado." });
     },
     onError: (e: any) => {
@@ -392,74 +345,11 @@ export default function ProfessorExams() {
                 </div>
 
                 {/* Perguntas */}
-                <div className="border-t pt-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <Label className="text-base font-semibold">Perguntas ({questions.length})</Label>
-                    <Button type="button" variant="outline" size="sm" onClick={addQuestion} className="gap-1">
-                      <Plus className="h-3 w-3" /> Adicionar Pergunta
-                    </Button>
-                  </div>
-                  <div className="space-y-4">
-                    {questions.map((q, qIndex) => (
-                      <Card key={qIndex} className="border-primary/20">
-                        <CardContent className="p-4 space-y-3">
-                          <div className="flex items-center justify-between">
-                            <Label className="text-sm font-medium">Pergunta {qIndex + 1}</Label>
-                            {questions.length > 1 && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="h-7 w-7 text-destructive"
-                                onClick={() => removeQuestion(qIndex)}
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </Button>
-                            )}
-                          </div>
-                          <Input
-                            value={q.title}
-                            onChange={e => updateQuestion(qIndex, "title", e.target.value)}
-                            placeholder="Escreve o enunciado da pergunta..."
-                          />
-                          <div className="flex items-center gap-2">
-                            <Label className="text-xs whitespace-nowrap">Cotação (pontos)</Label>
-                            <Input
-                              type="number"
-                              min="0.5"
-                              step="0.5"
-                              value={q.points}
-                              onChange={e => updateQuestion(qIndex, "points", parseFloat(e.target.value) || 2)}
-                              className="w-20 text-sm"
-                            />
-                          </div>
-                          <div className="space-y-2">
-                            <Label className="text-xs text-muted-foreground">
-                              Opções (clica no círculo verde para marcar a opção correta)
-                            </Label>
-                            {q.options.map((o, oIndex) => (
-                              <div key={oIndex} className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setCorrectOption(qIndex, oIndex)}
-                                  className={`h-5 w-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${o.isCorrect ? "border-green-500 bg-green-500" : "border-gray-300"}`}
-                                >
-                                  {o.isCorrect && <CheckCircle2 className="h-3 w-3 text-white" />}
-                                </button>
-                                <Input
-                                  value={o.text}
-                                  onChange={e => updateOption(qIndex, oIndex, e.target.value)}
-                                  placeholder={`Opção ${oIndex + 1}`}
-                                  className="text-sm"
-                                />
-                              </div>
-                            ))}
-                          </div>
-                        </CardContent>
-                      </Card>
-                    ))}
-                  </div>
-                </div>
+                <QuestionBuilderList
+                  questions={questions}
+                  onChange={setQuestions}
+                  defaultPoints={2}
+                />
 
                 <Button
                   onClick={() => createExam.mutate()}
@@ -511,6 +401,14 @@ export default function ProfessorExams() {
                     )}
                   </div>
                   <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 gap-1.5 text-xs"
+                      onClick={() => setReviewExam(e)}
+                    >
+                      <ClipboardCheck className="h-3.5 w-3.5" /> Respostas
+                    </Button>
                     <Badge
                       variant={status === "Agendado" ? "default" : status === "Concluído" ? "outline" : "secondary"}
                       className="text-[10px]"
@@ -548,24 +446,36 @@ export default function ProfessorExams() {
                       e.questions.map((q: any, i: number) => (
                         <div key={q.id} className="p-3 rounded-lg bg-muted/50">
                           <div className="flex items-center justify-between mb-2">
-                            <p className="text-sm font-medium">{i + 1}. {q.title || q.question_text}</p>
-                            <Badge variant="outline" className="text-[10px]">{q.points || 2} pt</Badge>
+                            <p className="text-sm font-medium">{i + 1}. {getQuestionText(q)}</p>
+                            <div className="flex items-center gap-1.5">
+                              <Badge variant="secondary" className="text-[10px]">
+                                {isOpenEndedQuestion(q) ? "Pergunta Aberta" : "Múltipla Escolha"}
+                              </Badge>
+                              <Badge variant="outline" className="text-[10px]">{q.points || 2} pt</Badge>
+                            </div>
                           </div>
-                          <div className="space-y-1">
-                            {q.question_options?.map((o: any) => (
-                              <div
-                                key={o.id}
-                                className={`text-xs flex items-center gap-2 p-1.5 rounded ${o.is_correct ? "text-green-700 bg-green-50 font-medium" : "text-muted-foreground"}`}
-                              >
-                                {o.is_correct ? (
-                                  <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />
-                                ) : (
-                                  <div className="h-3.5 w-3.5 rounded-full border border-gray-300 shrink-0" />
-                                )}
-                                <span>{o.text || o.option_text}</span>
-                              </div>
-                            ))}
-                          </div>
+                          {isOpenEndedQuestion(q) ? (
+                            <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+                              <AlignLeft className="h-3.5 w-3.5 text-primary shrink-0" />
+                              Resposta livre dissertativa pelo estudante.
+                            </p>
+                          ) : (
+                            <div className="space-y-1">
+                              {q.question_options?.map((o: any) => (
+                                <div
+                                  key={o.id}
+                                  className={`text-xs flex items-center gap-2 p-1.5 rounded ${o.is_correct ? "text-green-700 bg-green-50 font-medium" : "text-muted-foreground"}`}
+                                >
+                                  {o.is_correct ? (
+                                    <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />
+                                  ) : (
+                                    <div className="h-3.5 w-3.5 rounded-full border border-gray-300 shrink-0" />
+                                  )}
+                                  <span>{getOptionText(o)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       ))
                     )}
@@ -576,6 +486,15 @@ export default function ProfessorExams() {
           );
         })}
       </div>
+
+      <AssessmentAnswersReviewDialog
+        open={!!reviewExam}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) setReviewExam(null);
+        }}
+        test={reviewExam}
+        onGraded={() => qc.invalidateQueries({ queryKey: ["prof-exams"] })}
+      />
     </DashboardLayout>
   );
 }

@@ -9,9 +9,15 @@ import { Settings, Shield, Globe, Camera, Eye, Copy, Save, AlertTriangle, Clock,
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
+import { useAuth } from "@/contexts/AuthContext";
 import { usePlatformSettings } from "@/lib/platformSettings";
 import { ThemeSwitcher } from "@/components/theme/ThemeSwitcher";
 import { PushNotificationToggle } from "@/components/notifications/PushNotificationToggle";
+import { fetchAttendancePolicies, saveAttendancePolicy } from "@/lib/attendanceService";
+import { AttendancePolicyConfig, DEFAULT_ATTENDANCE_POLICY } from "@/lib/attendanceGrading";
+import { supabase } from "@/integrations/supabase/client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const fadeUp = (delay = 0) => ({
   initial: { opacity: 0, y: 20 },
@@ -20,6 +26,8 @@ const fadeUp = (delay = 0) => ({
 });
 
 export default function AdminSettings() {
+  const { user } = useAuth();
+  const qc = useQueryClient();
   const { settings, updateSettings } = usePlatformSettings();
 
   const [platformName, setPlatformName] = useState(settings.platformName);
@@ -31,6 +39,69 @@ export default function AdminSettings() {
   const [photoIntervalSeconds, setPhotoIntervalSeconds] = useState(settings.photoIntervalSeconds || 30);
   const [maxTabSwitches, setMaxTabSwitches] = useState(settings.maxTabSwitches || 3);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Políticas de Assiduidade e Classificação (30% / 70%) em BD
+  const { data: policies = [] } = useQuery({
+    queryKey: ["admin-attendance-policies"],
+    queryFn: fetchAttendancePolicies,
+  });
+  const { data: subjectsList = [] } = useQuery({
+    queryKey: ["admin-settings-subjects"],
+    queryFn: async () => {
+      const { data } = await supabase.from("subjects").select("id, name, course_id").order("name");
+      return data || [];
+    },
+  });
+  const { data: periodsList = [] } = useQuery({
+    queryKey: ["admin-settings-periods"],
+    queryFn: async () => {
+      const { data } = await (supabase as any).from("academic_periods").select("id, code, name").order("code");
+      return data || [];
+    },
+  });
+
+  const [policyScopeSubject, setPolicyScopeSubject] = useState<string>("__global__");
+  const [policyScopePeriod, setPolicyScopePeriod] = useState<string>("__all__");
+  const [policyDraft, setPolicyDraft] = useState<AttendancePolicyConfig>(DEFAULT_ATTENDANCE_POLICY);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+
+  useEffect(() => {
+    const subId = policyScopeSubject === "__global__" ? null : policyScopeSubject;
+    const perId = policyScopePeriod === "__all__" ? null : policyScopePeriod;
+    const matched = policies.find(
+      (p) =>
+        (p.subject_id || null) === subId &&
+        (p.academic_period_id || null) === perId &&
+        !p.course_id
+    );
+    if (matched) {
+      setPolicyDraft(matched);
+    } else {
+      const global = policies.find((p) => !p.subject_id && !p.course_id && !p.academic_period_id) || DEFAULT_ATTENDANCE_POLICY;
+      setPolicyDraft({ ...global, id: undefined, subject_id: subId, academic_period_id: perId, course_id: null });
+    }
+  }, [policies, policyScopeSubject, policyScopePeriod]);
+
+  const handleSaveAttendancePolicy = async () => {
+    if (!user?.id) return;
+    setSavingPolicy(true);
+    try {
+      await saveAttendancePolicy(
+        {
+          ...policyDraft,
+          subject_id: policyScopeSubject === "__global__" ? null : policyScopeSubject,
+          academic_period_id: policyScopePeriod === "__all__" ? null : policyScopePeriod,
+        },
+        user.id
+      );
+      toast.success("Política de assiduidade e classificação (30%/70%) guardada na base de dados!");
+      qc.invalidateQueries({ queryKey: ["admin-attendance-policies"] });
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao guardar política.");
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
 
   useEffect(() => {
     setPlatformName(settings.platformName);
@@ -214,6 +285,144 @@ export default function AdminSettings() {
           </Card>
         </motion.div>
       </div>
+
+      {/* Políticas de Assiduidade & Classificação 30/70 */}
+      <motion.div {...fadeUp(0.12)} className="mt-6 max-w-5xl">
+        <Card className="shadow-card">
+          <CardHeader className="border-b pb-3">
+            <CardTitle className="font-heading text-base flex items-center gap-2">
+              <Settings className="h-5 w-5 text-primary" />
+              Políticas de Assiduidade, Compensação e Pesos (30% / 70%)
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-5 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs">Âmbito da Disciplina</Label>
+                <Select value={policyScopeSubject} onValueChange={setPolicyScopeSubject}>
+                  <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__global__">Padrão Global Institucional</SelectItem>
+                    {subjectsList.map((s: any) => (
+                      <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label className="text-xs">Período Académico</Label>
+                <Select value={policyScopePeriod} onValueChange={setPolicyScopePeriod}>
+                  <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__all__">Todos os períodos</SelectItem>
+                    {periodsList.map((p: any) => (
+                      <SelectItem key={p.id} value={p.id}>{p.name || p.code}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <Label className="text-xs">Peso Assiduidade (%)</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  max="100"
+                  className="h-9 text-xs"
+                  value={Math.round(policyDraft.attendance_weight * 100)}
+                  onChange={(e) => {
+                    const pct = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                    setPolicyDraft((d) => ({
+                      ...d,
+                      attendance_weight: pct / 100,
+                      evaluations_weight: (100 - pct) / 100,
+                    }));
+                  }}
+                />
+              </div>
+              <div>
+                <Label className="text-xs">Peso Avaliações (%)</Label>
+                <Input
+                  type="number"
+                  disabled
+                  className="h-9 text-xs bg-muted"
+                  value={Math.round(policyDraft.evaluations_weight * 100)}
+                />
+              </div>
+              <div>
+                <Label className="text-xs">Duração Mín. Presença (%)</Label>
+                <Input
+                  type="number"
+                  min="10"
+                  max="100"
+                  className="h-9 text-xs"
+                  value={policyDraft.min_presence_duration_percent}
+                  onChange={(e) =>
+                    setPolicyDraft((d) => ({ ...d, min_presence_duration_percent: Number(e.target.value) || 75 }))
+                  }
+                />
+              </div>
+              <div>
+                <Label className="text-xs">Tolerância Atraso (min)</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  max="90"
+                  className="h-9 text-xs"
+                  value={policyDraft.late_tolerance_minutes}
+                  onChange={(e) =>
+                    setPolicyDraft((d) => ({ ...d, late_tolerance_minutes: Number(e.target.value) || 15 }))
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <Label className="text-xs">Ausência Justificada</Label>
+                <Select
+                  value={policyDraft.justified_absence_mode}
+                  onValueChange={(v) => setPolicyDraft((d) => ({ ...d, justified_absence_mode: v as any }))}
+                >
+                  <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="require_alternative">Sem zero automático (permite compensação)</SelectItem>
+                    <SelectItem value="neutral_exclude">Excluir do denominador (neutro)</SelectItem>
+                    <SelectItem value="zero">Atribuir zero se não compensada</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label className="text-xs">Disciplinas sem Aulas Síncronas</Label>
+                <Select
+                  value={policyDraft.no_sessions_fallback_mode}
+                  onValueChange={(v) => setPolicyDraft((d) => ({ ...d, no_sessions_fallback_mode: v as any }))}
+                >
+                  <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="full_evaluations">100% Outras Avaliações</SelectItem>
+                    <SelectItem value="zero_attendance">Manter 0 na assiduidade</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex items-center justify-between border rounded-lg px-3 py-2 mt-5">
+                <Label htmlFor="allow-net-just" className="text-xs">Aceitar justificações Internet</Label>
+                <Switch
+                  id="allow-net-just"
+                  checked={policyDraft.allow_internet_justifications}
+                  onCheckedChange={(v) => setPolicyDraft((d) => ({ ...d, allow_internet_justifications: v }))}
+                />
+              </div>
+            </div>
+
+            <Button size="sm" onClick={handleSaveAttendancePolicy} disabled={savingPolicy} className="gap-2">
+              <Save className="h-4 w-4" /> Guardar Política de Assiduidade
+            </Button>
+          </CardContent>
+        </Card>
+      </motion.div>
 
       {/* Notificações Push */}
       <motion.div {...fadeUp(0.15)} className="mt-6 max-w-5xl">

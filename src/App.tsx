@@ -65,12 +65,14 @@ import NotFound from "./pages/NotFound";
 const queryClient = new QueryClient();
 
 function RoleRedirect() {
-  const { user, roles, loading } = useAuth();
+  const { user, roles, loading, isFaciallyVerified } = useAuth();
   if (loading) return <div className="min-h-screen flex items-center justify-center bg-background"><div className="h-10 w-10 rounded-lg gradient-accent animate-pulse" /></div>;
   if (!user) return <Index />;
   if (roles.includes("admin")) return <Navigate to="/admin" replace />;
   if (roles.includes("professor")) return <Navigate to="/professor" replace />;
-  if (roles.includes("student")) return <Navigate to="/student" replace />;
+  if (roles.includes("student")) {
+    return isFaciallyVerified ? <Navigate to="/student" replace /> : <Index />;
+  }
   return <Index />;
 }
 

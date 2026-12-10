@@ -25,6 +25,7 @@ import {
   getMaputoTodayStr,
 } from "@/lib/dateTimeMaputo";
 import { ClassDetailModal } from "@/components/classes/ClassDetailModal";
+import { ATTENDANCE_STATUS_META, logPendingClassJoinClick } from "@/lib/attendanceService";
 
 export default function UpcomingClassesPage() {
   const { user } = useAuth();
@@ -40,6 +41,22 @@ export default function UpcomingClassesPage() {
     queryFn: fetchClassSessions,
     enabled: !!user,
     refetchInterval: 60000,
+  });
+
+  const { data: myAttendanceMap = {} } = useQuery({
+    queryKey: ["student-upcoming-attendance-map", user?.id],
+    queryFn: async () => {
+      const { data } = await (supabase as any)
+        .from("class_attendance")
+        .select("class_session_id, status, verification_source")
+        .eq("student_id", user!.id);
+      const map: Record<string, { status: string; verification_source: string }> = {};
+      (data || []).forEach((r: any) => {
+        map[r.class_session_id] = r;
+      });
+      return map;
+    },
+    enabled: !!user,
   });
 
   useEffect(() => {
@@ -113,6 +130,18 @@ export default function UpcomingClassesPage() {
                       <Badge variant="secondary" className="text-[10px]">
                         {CLASS_TYPE_LABELS[s.class_type]}
                       </Badge>
+                      {myAttendanceMap[s.id] && (
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] ${
+                            ATTENDANCE_STATUS_META[myAttendanceMap[s.id].status as keyof typeof ATTENDANCE_STATUS_META]?.badgeClass || ""
+                          }`}
+                        >
+                          {myAttendanceMap[s.id].verification_source === "pending_join_click"
+                            ? "Acesso registado"
+                            : ATTENDANCE_STATUS_META[myAttendanceMap[s.id].status as keyof typeof ATTENDANCE_STATUS_META]?.label}
+                        </Badge>
+                      )}
                     </div>
                     <p className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
                       <strong className="text-foreground">{s.subject_name}</strong>

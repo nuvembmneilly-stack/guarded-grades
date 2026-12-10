@@ -25,7 +25,7 @@ export default function StudentTests() {
       if (!subIds.length) return [];
       const { data } = await (supabase as any)
         .from("tests")
-        .select("*, subjects(name), questions(id, title, question_options(id, text, is_correct))")
+        .select("*, subjects(name), questions(id, title, question_text, question_type, points, question_options(id, text, option_text, is_correct))")
         .in("subject_id", subIds)
         .order("created_at", { ascending: false });
       return (data || []).map((t: any) => ({

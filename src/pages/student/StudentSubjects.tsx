@@ -1,14 +1,15 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageHeader } from "@/components/dashboard/StatsCard";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { BookOpen, MessageSquare, ClipboardList, Calendar, CheckCircle2, Clock3, PenTool } from "lucide-react";
+import { BookOpen } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { SubjectLmsWorkspace } from "@/components/lms/SubjectLmsWorkspace";
 
 export default function StudentSubjects() {
   const { user } = useAuth();
@@ -109,44 +110,6 @@ export default function StudentSubjects() {
     enabled: !!user,
   });
 
-  const { data: subjectDetails = { forums: [], assessments: [], tests: [] }, isLoading: isLoadingDetails } = useQuery({
-    queryKey: ["student-subject-details", selectedSubjectId],
-    queryFn: async () => {
-      if (!selectedSubjectId) return { forums: [], assessments: [], tests: [] };
-
-      const [{ data: forumData }, { data: assessmentData }, { data: testData }] = await Promise.all([
-        (supabase as any)
-          .from("forum_posts")
-          .select("id, title, content, created_at")
-          .eq("subject_id", selectedSubjectId)
-          .order("created_at", { ascending: false })
-          .limit(5),
-        (supabase as any)
-          .from("self_assessments")
-          .select("id, title, created_at")
-          .eq("subject_id", selectedSubjectId)
-          .order("created_at", { ascending: false })
-          .limit(5),
-        (supabase as any)
-          .from("tests")
-          .select("id, title, description, test_type, start_date, end_date")
-          .eq("subject_id", selectedSubjectId)
-          .order("start_date", { ascending: true })
-          .limit(8),
-      ]);
-
-      return {
-        forums: forumData || [],
-        assessments: assessmentData || [],
-        tests: (testData || []).map((item: any) => ({
-          ...item,
-          kind: item.test_type === "exam" ? "Exame" : "Teste",
-        })),
-      };
-    },
-    enabled: !!selectedSubjectId,
-  });
-
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const subjectFromUrl = params.get("subject");
@@ -165,7 +128,10 @@ export default function StudentSubjects() {
 
   return (
     <DashboardLayout role="student">
-      <PageHeader title="Minhas Disciplinas" subtitle="Entra na disciplina para ver fóruns, avaliações, testes e exames" />
+      <PageHeader
+        title="Minhas Disciplinas"
+        subtitle="Navegação LMS completa por disciplina: temas, recursos, fóruns, sessões online e progresso"
+      />
       {isLoading ? (
         <p className="text-sm text-muted-foreground">A carregar...</p>
       ) : subjects.length === 0 ? (
@@ -178,175 +144,47 @@ export default function StudentSubjects() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-[320px_minmax(0,1fr)] gap-5">
-          <div className="space-y-3">
-            {subjects.map((s: any) => (
-              <Card
-                key={s.id}
-                className={`overflow-hidden cursor-pointer transition-all duration-200 border ${
-                  selectedSubjectId === s.id
-                    ? "border-primary ring-2 ring-primary/20 shadow-md bg-card"
-                    : "hover:shadow-md hover:border-slate-300 bg-card/60"
-                }`}
-                onClick={() => {
-                  setSelectedSubjectId(s.id);
-                  navigate(`/student/subjects?subject=${s.id}`, { replace: true });
-                }}
-              >
-                <div className="relative h-28 w-full overflow-hidden bg-slate-900">
-                  <img
-                    src={s.coverImage}
-                    alt={s.name}
-                    className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
-                  <Badge className="absolute top-2.5 right-2.5 bg-black/60 backdrop-blur-md text-white text-[10px] border-0">
-                    {s.courseName}
+        <div className="space-y-5">
+          {/* Seletor rápido de disciplinas */}
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {subjects.map((s: any) => {
+              const active = selectedSubjectId === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedSubjectId(s.id);
+                    navigate(`/student/subjects?subject=${s.id}`, { replace: true });
+                  }}
+                  className={`shrink-0 rounded-xl border px-3.5 py-2 text-left transition-all flex items-center gap-2.5 ${
+                    active
+                      ? "border-primary bg-primary/10 text-primary shadow-sm"
+                      : "bg-card hover:bg-muted/60 text-foreground"
+                  }`}
+                >
+                  <BookOpen className="h-4 w-4 shrink-0" />
+                  <div>
+                    <p className="text-xs font-semibold leading-tight">{s.name}</p>
+                    <p className="text-[10px] text-muted-foreground">{s.courseName}</p>
+                  </div>
+                  <Badge variant={active ? "default" : "secondary"} className="text-[10px] ml-1">
+                    {s.moduleCount}
                   </Badge>
-                  <h4 className="absolute bottom-2.5 left-3 right-3 font-heading font-bold text-sm text-white drop-shadow-sm truncate">
-                    {s.name}
-                  </h4>
-                </div>
-                <CardContent className="p-3 space-y-2">
-                  <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span className="truncate max-w-[150px]">{s.professor}</span>
-                    <span>{s.moduleCount} módulos</span>
-                  </div>
-                  <div className="flex items-center justify-between pt-1">
-                    <Badge variant={selectedSubjectId === s.id ? "default" : "secondary"} className="text-[10px]">
-                      {selectedSubjectId === s.id ? "Selecionada" : "Ver Conteúdos"}
-                    </Badge>
-                    <span className="text-[10px] text-emerald-600 font-medium">Ativa</span>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
+                </button>
+              );
+            })}
           </div>
 
-          <div>
-            {selectedSubject ? (
-              <div className="space-y-4">
-                <Card className="overflow-hidden border-0 shadow-md">
-                  <div className="relative h-44 w-full bg-slate-950">
-                    <img
-                      src={selectedSubject.coverImage}
-                      alt={selectedSubject.name}
-                      className="h-full w-full object-cover opacity-80"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/50 to-transparent" />
-                    <div className="absolute bottom-4 left-6 right-6 space-y-1.5 text-white">
-                      <div className="flex items-center gap-2">
-                        <Badge className="bg-rose-500 hover:bg-rose-600 text-white text-[10px] border-0">
-                          {selectedSubject.courseName}
-                        </Badge>
-                        <Badge variant="outline" className="border-white/30 text-white text-[10px]">
-                          {selectedSubject.professor}
-                        </Badge>
-                      </div>
-                      <h3 className="text-2xl font-bold font-heading text-white">{selectedSubject.name}</h3>
-                      <p className="text-xs text-slate-200 line-clamp-2 max-w-2xl">
-                        {selectedSubject.description || "Esta disciplina reúne conteúdos, módulos, fóruns e avaliações."}
-                      </p>
-                    </div>
-                  </div>
-                  <CardContent className="p-4 bg-white flex flex-wrap gap-4 text-xs text-muted-foreground border-t">
-                    <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                      <Calendar className="h-4 w-4 text-rose-500" /> Abertura: 01/09
-                    </span>
-                    <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                      <Clock3 className="h-4 w-4 text-amber-500" /> Fecho: 30/09
-                    </span>
-                    <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-500" /> Status: Em progresso
-                    </span>
-                    <span className="flex items-center gap-1.5 font-medium text-slate-700 ml-auto">
-                      <BookOpen className="h-4 w-4 text-blue-500" /> {selectedSubject.moduleCount} Módulos de Estudo
-                    </span>
-                  </CardContent>
-                </Card>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <Card>
-                    <CardHeader>
-                      <CardTitle className="flex items-center gap-2 text-sm"><MessageSquare className="h-4 w-4 text-rose-500" /> Fóruns</CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-2">
-                      {isLoadingDetails ? (
-                        <p className="text-xs text-muted-foreground">A carregar...</p>
-                      ) : (subjectDetails.forums as any[]).length === 0 ? (
-                        <p className="text-xs text-muted-foreground">Nenhum tópico ainda.</p>
-                      ) : (
-                        (subjectDetails.forums as any[]).slice(0, 3).map((forum: any) => (
-                          <div key={forum.id} className="rounded-md border p-2">
-                            <p className="text-xs font-medium">{forum.title}</p>
-                            <p className="text-[10px] text-muted-foreground">{new Date(forum.created_at).toLocaleDateString("pt-PT")}</p>
-                          </div>
-                        ))
-                      )}
-                      <Button variant="outline" size="sm" className="mt-2" onClick={() => navigate("/student/forum")}>Abrir</Button>
-                    </CardContent>
-                  </Card>
-
-                  <Card>
-                    <CardHeader>
-                      <CardTitle className="flex items-center gap-2 text-sm"><ClipboardList className="h-4 w-4 text-rose-500" /> Avaliações</CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-2">
-                      {isLoadingDetails ? (
-                        <p className="text-xs text-muted-foreground">A carregar...</p>
-                      ) : (subjectDetails.assessments as any[]).length === 0 ? (
-                        <p className="text-xs text-muted-foreground">Sem avaliações disponíveis.</p>
-                      ) : (
-                        (subjectDetails.assessments as any[]).slice(0, 3).map((assessment: any) => (
-                          <div key={assessment.id} className="rounded-md border p-2">
-                            <p className="text-xs font-medium">{assessment.title}</p>
-                            <p className="text-[10px] text-muted-foreground">{new Date(assessment.created_at).toLocaleDateString("pt-PT")}</p>
-                          </div>
-                        ))
-                      )}
-                      <Button variant="outline" size="sm" className="mt-2" onClick={() => navigate("/student/self-assessments")}>Abrir</Button>
-                    </CardContent>
-                  </Card>
-
-                  <Card>
-                    <CardHeader>
-                      <CardTitle className="flex items-center gap-2 text-sm"><PenTool className="h-4 w-4 text-rose-500" /> Testes e Exames</CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-2">
-                      {isLoadingDetails ? (
-                        <p className="text-xs text-muted-foreground">A carregar...</p>
-                      ) : (subjectDetails.tests as any[]).length === 0 ? (
-                        <p className="text-xs text-muted-foreground">Sem testes ou exames.</p>
-                      ) : (
-                        (subjectDetails.tests as any[]).slice(0, 3).map((test: any) => (
-                          <div key={test.id} className="rounded-md border p-2">
-                            <p className="text-xs font-medium">{test.title}</p>
-                            <p className="text-[10px] text-muted-foreground">{test.kind} · {test.start_date ? new Date(test.start_date).toLocaleDateString("pt-PT") : "Sem data"}</p>
-                          </div>
-                        ))
-                      )}
-                      <div className="flex flex-wrap gap-2 mt-2">
-                        <Button variant="outline" size="sm" onClick={() => navigate("/student/tests")}>Ver todos</Button>
-                        {(subjectDetails.tests as any[]).slice(0, 3).map((test: any) => (
-                          <Button
-                            key={test.id}
-                            size="sm"
-                            onClick={() => navigate(test.test_type === "exam" ? `/student/exam/${test.id}` : `/student/test/${test.id}`)}
-                          >
-                            {test.test_type === "exam" ? "Fazer exame" : "Fazer teste"}
-                          </Button>
-                        ))}
-                      </div>
-                    </CardContent>
-                  </Card>
-                </div>
-              </div>
-            ) : (
-              <Card>
-                <CardContent className="p-8 text-center text-muted-foreground">Seleciona uma disciplina para ver o resumo.</CardContent>
-              </Card>
-            )}
-          </div>
+          {selectedSubject ? (
+            <SubjectLmsWorkspace subjectId={selectedSubject.id} canEdit={false} />
+          ) : (
+            <Card>
+              <CardContent className="p-8 text-center text-muted-foreground">
+                Seleciona uma disciplina para ver os conteúdos.
+              </CardContent>
+            </Card>
+          )}
         </div>
       )}
     </DashboardLayout>

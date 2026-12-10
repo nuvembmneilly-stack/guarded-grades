@@ -1,4 +1,8 @@
 import { useState, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/integrations/supabase/client";
+import { ATTENDANCE_STATUS_META } from "@/lib/attendanceService";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -55,6 +59,24 @@ export function AcademicCalendarView({
 }: AcademicCalendarViewProps) {
   const todayStr = getMaputoTodayStr();
   const todayParts = getMaputoDateParts(new Date());
+  const { user } = useAuth();
+
+  const { data: studentIndicators } = useQuery({
+    queryKey: ["calendar-student-indicators", user?.id],
+    queryFn: async () => {
+      const [{ data: att }, { data: just }, { data: alts }] = await Promise.all([
+        (supabase as any).from("class_attendance").select("class_session_id, status, verification_source").eq("student_id", user!.id),
+        (supabase as any).from("attendance_justifications").select("class_session_id, status").eq("student_id", user!.id),
+        (supabase as any).from("alternative_activities").select("class_session_id, status").eq("student_id", user!.id),
+      ]);
+      return {
+        attMap: Object.fromEntries((att || []).map((a: any) => [a.class_session_id, a])),
+        justMap: Object.fromEntries((just || []).map((j: any) => [j.class_session_id, j])),
+        altMap: Object.fromEntries((alts || []).map((a: any) => [a.class_session_id, a])),
+      };
+    },
+    enabled: Boolean(user?.id && !canManage),
+  });
 
   const [viewMode, setViewMode] = useState<ViewMode>("month");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
@@ -186,6 +208,9 @@ export function AcademicCalendarView({
   const renderSessionCard = (s: ClassSessionRecord) => {
     const meta = CLASS_STATUS_META[s.status] || CLASS_STATUS_META.agendada;
     const hasJoin = s.status !== "cancelada" && isValidExternalMeetingUrl(s.meeting_url);
+    const att = studentIndicators?.attMap?.[s.id];
+    const just = studentIndicators?.justMap?.[s.id];
+    const alt = studentIndicators?.altMap?.[s.id];
     return (
       <div
         key={s.id}
@@ -204,6 +229,31 @@ export function AcademicCalendarView({
             {meta.label}
           </Badge>
         </div>
+
+        {(att || just || alt) && (
+          <div className="flex flex-wrap gap-1.5">
+            {att && att.verification_source !== "pending_join_click" && (
+              <Badge
+                variant="outline"
+                className={`text-[9px] ${
+                  ATTENDANCE_STATUS_META[att.status as keyof typeof ATTENDANCE_STATUS_META]?.badgeClass || ""
+                }`}
+              >
+                {ATTENDANCE_STATUS_META[att.status as keyof typeof ATTENDANCE_STATUS_META]?.label}
+              </Badge>
+            )}
+            {just?.status === "pending" && (
+              <Badge variant="outline" className="text-[9px] bg-amber-500/15 text-amber-700 border-amber-500/30">
+                Justificação pendente
+              </Badge>
+            )}
+            {alt && (
+              <Badge variant="outline" className="text-[9px] bg-teal-500/15 text-teal-700 border-teal-500/30">
+                Actividade alternativa
+              </Badge>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span className="flex items-center gap-1">

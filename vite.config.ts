@@ -8,6 +8,7 @@ export default defineConfig(({ mode }) => ({
   server: {
     host: true,
     port: 5173,
+    strictPort: true,
     hmr: {
       overlay: false,
     },

@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  UserCheck,
   Video,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -36,6 +37,7 @@ import {
 } from "@/lib/dateTimeMaputo";
 import { ClassFormDialog } from "@/components/classes/ClassFormDialog";
 import { ClassDetailModal } from "@/components/classes/ClassDetailModal";
+import { SessionAttendanceDialog } from "@/components/classes/SessionAttendanceDialog";
 import { toast } from "sonner";
 
 export default function ManageClassesPage() {
@@ -53,6 +55,19 @@ export default function ManageClassesPage() {
   const [formMode, setFormMode] = useState<"create" | "edit" | "reschedule">("create");
   const [editingSession, setEditingSession] = useState<ClassSessionRecord | null>(null);
   const [detailSession, setDetailSession] = useState<ClassSessionRecord | null>(null);
+  const [attendanceSession, setAttendanceSession] = useState<ClassSessionRecord | null>(null);
+
+  const { data: pendingJustCount = 0 } = useQuery({
+    queryKey: ["manage-pending-justifications-count", user?.id],
+    queryFn: async () => {
+      const { count } = await (supabase as any)
+        .from("attendance_justifications")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "pending");
+      return count || 0;
+    },
+    enabled: !!user,
+  });
 
   const { data: sessions = [], isLoading, refetch } = useQuery({
     queryKey: ["manage-class-sessions", user?.id, isAdmin],
@@ -178,6 +193,14 @@ export default function ManageClassesPage() {
         ))}
       </div>
 
+      {pendingJustCount > 0 && (
+        <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
+          <span>
+            Existem <strong>{pendingJustCount}</strong> justificação(ões) de ausência pendente(s) de análise docente. Clique em <strong>Presenças</strong> na respetiva aula para analisar ou atribuir actividade alternativa.
+          </span>
+        </div>
+      )}
+
       {/* Filtros */}
       <Card className="mb-6">
         <CardContent className="p-4 flex flex-wrap items-center gap-3">
@@ -289,6 +312,14 @@ export default function ManageClassesPage() {
                       size="sm"
                       variant="outline"
                       className="h-8 text-xs gap-1"
+                      onClick={() => setAttendanceSession(s)}
+                    >
+                      <UserCheck className="h-3.5 w-3.5" /> Presenças
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs gap-1"
                       onClick={() => setDetailSession(s)}
                     >
                       <Eye className="h-3.5 w-3.5" /> Detalhes
@@ -343,6 +374,16 @@ export default function ManageClassesPage() {
         onEdit={openEdit}
         onReschedule={openReschedule}
         onUpdated={() => refetch()}
+      />
+
+      <SessionAttendanceDialog
+        session={attendanceSession}
+        open={Boolean(attendanceSession)}
+        onOpenChange={(o) => !o && setAttendanceSession(null)}
+        onUpdated={() => {
+          refetch();
+          queryClient.invalidateQueries({ queryKey: ["manage-pending-justifications-count"] });
+        }}
       />
     </DashboardLayout>
   );
