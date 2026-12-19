@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageHeader } from "@/components/dashboard/StatsCard";
 import { Card, CardContent } from "@/components/ui/card";
@@ -8,13 +9,15 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
+import { getStudentAssessmentState } from "@/lib/examSessionHelpers";
 
 export default function StudentTests() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const { data: tests = [], isLoading } = useQuery({
+  const { data: tests = [], isLoading, refetch } = useQuery({
     queryKey: ["student-tests", user?.id],
+    refetchOnMount: "always",
     queryFn: async () => {
       const { data: enrollments } = await (supabase as any)
         .from("enrollments")
@@ -23,18 +26,43 @@ export default function StudentTests() {
       if (!enrollments?.length) return [];
       const subIds = enrollments.map((e: any) => e.subject_id).filter(Boolean);
       if (!subIds.length) return [];
-      const { data } = await (supabase as any)
-        .from("tests")
-        .select("*, subjects(name), questions(id, title, question_text, question_type, points, question_options(id, text, option_text, is_correct))")
-        .in("subject_id", subIds)
-        .order("created_at", { ascending: false });
+      const [{ data }, { data: results }] = await Promise.all([
+        (supabase as any)
+          .from("tests")
+          .select("*, subjects(name), questions(id, title, question_text, question_type, points, question_options(id, text, option_text, is_correct))")
+          .in("subject_id", subIds)
+          .order("created_at", { ascending: false }),
+        (supabase as any)
+          .from("exam_results")
+          .select("test_id, score, max_score, status, manual_grading_pending, retake_authorized")
+          .eq("student_id", user!.id),
+      ]);
+      const resultMap = Object.fromEntries((results || []).map((r: any) => [r.test_id, r]));
       return (data || []).map((t: any) => ({
         ...t,
         questionCount: t.questions?.length || 0,
+        result: resultMap[t.id] || null,
       }));
     },
     enabled: !!user,
   });
+
+  useEffect(() => {
+    if (!user?.id) return;
+    const channel = supabase
+      .channel(`student-tests-results-${user.id}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "exam_results", filter: `student_id=eq.${user.id}` },
+        () => {
+          refetch();
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id, refetch]);
 
   return (
     <DashboardLayout role="student">
@@ -58,7 +86,9 @@ export default function StudentTests() {
         {!isLoading && tests.length === 0 && (
           <Card><CardContent className="p-8 text-center text-muted-foreground">Nenhum teste disponível.</CardContent></Card>
         )}
-        {(tests as any[]).map((t: any) => (
+        {(tests as any[]).map((t: any) => {
+          const state = getStudentAssessmentState(t, t.result);
+          return (
           <Card key={t.id} className="hover:shadow-elevated transition-shadow">
             <CardContent className="p-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -78,15 +108,40 @@ export default function StudentTests() {
                   {t.description && <p className="text-xs text-muted-foreground mt-1">{t.description}</p>}
                 </div>
                 <div className="flex items-center gap-3">
-                  <Badge variant="secondary" className="text-[10px]">Disponível</Badge>
-                  <Button size="sm" className="gap-1 text-xs bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => navigate(`/student/test/${t.id}`)}>
-                    <PenTool className="h-3 w-3" /> Iniciar Teste
-                  </Button>
+                  {state.status === "Concluído" && t.result?.max_score > 0 && (
+                    <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                      {t.result.score ?? 0}/{t.result.max_score}
+                    </span>
+                  )}
+                  <Badge
+                    variant={
+                      state.status === "Em curso" || state.status === "Repetição Autorizada"
+                        ? "default"
+                        : state.status === "Concluído"
+                        ? "outline"
+                        : state.status === "Encerrado"
+                        ? "destructive"
+                        : "secondary"
+                    }
+                    className="text-[10px]"
+                  >
+                    {state.status}
+                  </Badge>
+                  {state.canEnter && (
+                    <Button
+                      size="sm"
+                      className="gap-1 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                      onClick={() => navigate(`/student/test/${t.id}`)}
+                    >
+                      <PenTool className="h-3 w-3" /> {state.isResume ? "Retomar Teste" : state.isRetakeAuthorized ? "Repetir Teste" : "Iniciar Teste"}
+                    </Button>
+                  )}
                 </div>
               </div>
             </CardContent>
           </Card>
-        ))}
+          );
+        })}
       </div>
     </DashboardLayout>
   );

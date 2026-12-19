@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Plus, Clock, Trash2, ChevronDown, ChevronUp, CheckCircle2, Upload, FileText, AlertCircle, AlignLeft, ClipboardCheck } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -31,7 +32,7 @@ export default function ProfessorTests() {
   const [reviewTest, setReviewTest] = useState<any | null>(null);
   const [assessmentType, setAssessmentType] = useState<"test" | "fieldwork">("test");
   const [assessmentNumber, setAssessmentNumber] = useState<1 | 2 | 3>(1);
-  const [form, setForm] = useState({ title: "", description: "", subjectId: "", duration: "30", isSecure: false });
+  const [form, setForm] = useState({ title: "", description: "", subjectId: "", duration: "30", isSecure: false, shuffleQuestions: false, shuffleOptions: false });
   const [questions, setQuestions] = useState<DraftQuestion[]>([createEmptyDraftQuestion(1)]);
   const [fieldworkFile, setFieldworkFile] = useState<File | null>(null);
 
@@ -138,6 +139,8 @@ export default function ProfessorTests() {
         subject_id: form.subjectId,
         duration_minutes: assessmentType === "fieldwork" ? 0 : (parseInt(form.duration) || 30),
         is_secure: form.isSecure,
+        shuffle_questions: form.shuffleQuestions,
+        shuffle_options: form.shuffleOptions,
         test_type: assessmentType === "fieldwork" ? "fieldwork" : "test",
         assessment_number: assessmentNumber,
         assessment_type: assessmentType,
@@ -213,7 +216,7 @@ export default function ProfessorTests() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["prof-tests"] });
       setOpen(false);
-      setForm({ title: "", description: "", subjectId: "", duration: "30", isSecure: false });
+      setForm({ title: "", description: "", subjectId: "", duration: "30", isSecure: false, shuffleQuestions: false, shuffleOptions: false });
       setQuestions([createEmptyDraftQuestion(1)]);
       setFieldworkFile(null);
       toast({ title: "Avaliação criada com sucesso!", description: "O teste já está disponível para os alunos." });
@@ -318,15 +321,39 @@ export default function ProfessorTests() {
                 </div>
 
                 {assessmentType === "test" && (
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <Label>Duração (minutos)</Label>
-                      <Input
-                        type="number"
-                        min="5"
-                        value={form.duration}
-                        onChange={e => setForm(f => ({ ...f, duration: e.target.value }))}
-                      />
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <Label>Duração (minutos)</Label>
+                        <Input
+                          type="number"
+                          min="5"
+                          value={form.duration}
+                          onChange={e => setForm(f => ({ ...f, duration: e.target.value }))}
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border bg-muted/30 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <Label htmlFor="test-shuffle-q" className="text-xs cursor-pointer">
+                          Baralhar perguntas por estudante
+                        </Label>
+                        <Switch
+                          id="test-shuffle-q"
+                          checked={form.shuffleQuestions}
+                          onCheckedChange={(v) => setForm((f) => ({ ...f, shuffleQuestions: v }))}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <Label htmlFor="test-shuffle-o" className="text-xs cursor-pointer">
+                          Baralhar opções por estudante
+                        </Label>
+                        <Switch
+                          id="test-shuffle-o"
+                          checked={form.shuffleOptions}
+                          onCheckedChange={(v) => setForm((f) => ({ ...f, shuffleOptions: v }))}
+                        />
+                      </div>
                     </div>
                   </div>
                 )}
@@ -357,6 +384,7 @@ export default function ProfessorTests() {
                     questions={questions}
                     onChange={setQuestions}
                     defaultPoints={1}
+                    subjectId={form.subjectId}
                   />
                 )}
 

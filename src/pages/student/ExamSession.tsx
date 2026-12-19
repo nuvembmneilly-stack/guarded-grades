@@ -10,13 +10,47 @@ import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
-import { AlertTriangle, Clock, Shield, Send, Camera, CameraOff, User, Eye, Upload, FileText, CheckCircle2, Sparkles, AlignLeft } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  AlertTriangle,
+  Clock,
+  Shield,
+  Send,
+  Camera,
+  CameraOff,
+  Eye,
+  Upload,
+  FileText,
+  CheckCircle2,
+  AlignLeft,
+  Flag,
+  Maximize2,
+  Minimize2,
+  Save,
+} from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { getTabSwitchAction, shouldCountTabSwitch, type TabSwitchTrackerState } from "@/lib/examAntiCheat";
 import { shouldCaptureExamPhoto } from "@/lib/examPhotoSchedule";
 import { compareFaces, detectFaceCountAndGeometry } from "@/lib/faceVerification";
-import { logProctoringEvent } from "@/lib/proctoringEvents";
+import { logExamSessionStarted, logProctoringEvent } from "@/lib/proctoringEvents";
 import { getPlatformSettings } from "@/lib/platformSettings";
+import {
+  buildRestoredAnswersMap,
+  calculateRemainingSeconds,
+  getStudentAssessmentState,
+  getSubmissionChecklist,
+  shouldEnforceTabSwitchCheck,
+} from "@/lib/examSessionHelpers";
+import { applyAssessmentShuffling } from "@/lib/assessmentShuffling";
 import {
   calculateInitialSubmissionScore,
   getOptionText,
@@ -69,6 +103,19 @@ export default function ExamSession() {
   const [faceMatchScore, setFaceMatchScore] = useState<number | null>(null);
   const [faceMatchStatus, setFaceMatchStatus] = useState<"matched" | "warning" | "mismatch" | "no_face">("matched");
   const [faceMatchLabel, setFaceMatchLabel] = useState<string>("Validação Facial Ativa");
+  const [preExamFaceStatus, setPreExamFaceStatus] = useState<"idle" | "checking" | "single_face" | "no_face" | "multiple_faces" | "unavailable">("idle");
+  const [preExamFaceMessage, setPreExamFaceMessage] = useState<string>("");
+  const [isResumedSession, setIsResumedSession] = useState(false);
+  const [isRetakeAuthorized, setIsRetakeAuthorized] = useState(false);
+  const [lockedMessage, setLockedMessage] = useState<string | null>(null);
+  const [draftStatus, setDraftStatus] = useState<"idle" | "saving" | "saved">("idle");
+  const [flaggedIds, setFlaggedIds] = useState<string[]>([]);
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  const [fontScale, setFontScale] = useState<"normal" | "large" | "xlarge">("normal");
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const isFilePickerOpenRef = useRef(false);
+  const draftTimerRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const handleSubmitRef = useRef<() => Promise<void>>(async () => {});
   const tabSwitchesRef = useRef(0);
   const tabAwayStateRef = useRef<TabSwitchTrackerState>({ isAway: false, lastSwitchAt: 0 });
   const photoCaptureRef = useRef(0);
@@ -339,8 +386,8 @@ export default function ExamSession() {
       setFaceMatchLabel(faceComparison.label);
 
       // Verificação de contagem de rostos no fotograma (Rosto Desaparecido vs Vários Rostos)
-      const faceSummary = detectFaceCountAndGeometry(canvas);
-      if (faceSummary.status === "no_face") {
+      const faceSummary = await detectFaceCountAndGeometry(canvas);
+      if (faceSummary.status === "no_face" && faceSummary.label !== "Erro ao analisar imagem facial") {
         await logProctoringEvent(user.id, examId, "rosto_desaparecido", faceSummary.label, photoUrl);
       } else if (faceSummary.status === "multiple_faces") {
         await logProctoringEvent(user.id, examId, "varios_rostos", faceSummary.label, photoUrl);
@@ -408,40 +455,247 @@ export default function ExamSession() {
     fetchProfile();
   }, [user]);
 
-  // Carregar dados do teste
-  useEffect(() => {
+  // Carregar dados do teste, tentativa existente e rascunhos salvos
+  const loadSessionState = useCallback(async () => {
     if (!examId) return;
-    const load = async () => {
-      const { data: test } = await (supabase as any).from("tests").select("*").eq("id", examId).single();
-      if (test) {
-        setTestInfo(test);
-        setTimeLeft((test.duration_minutes || 30) * 60);
-        setIsFieldwork(test.test_type === "fieldwork" || test.assessment_type === "fieldwork");
-        setMaxTabSwitches(test.max_tab_switches || 3);
-        setPhotoIntervalSeconds(test.webcam_interval_seconds || 30);
-      }
-      const { data: qs } = await (supabase as any)
-        .from("questions")
-        .select("*, question_options(*)")
-        .eq("test_id", examId)
-        .order("order_index");
-      setQuestions(qs || []);
+    setSubmitted(false);
+    setTerminated(false);
+    setLockedMessage(null);
+    setIsResumedSession(false);
+    setIsRetakeAuthorized(false);
 
-      const { data: docs } = await (supabase as any)
-        .from("assessment_documents")
-        .select("*")
-        .eq("test_id", examId)
-        .order("created_at", { ascending: false });
-      setAssessmentDocuments(docs || []);
+    const { data: test } = await (supabase as any)
+      .from("tests")
+      .select("*, subjects(name)")
+      .eq("id", examId)
+      .single();
+
+    const fieldworkMode = Boolean(test && (test.test_type === "fieldwork" || test.assessment_type === "fieldwork"));
+    if (test) {
+      setTestInfo(test);
+      setTimeLeft((test.duration_minutes || 30) * 60);
+      setIsFieldwork(fieldworkMode);
+      setMaxTabSwitches(test.max_tab_switches || 3);
+      setPhotoIntervalSeconds(test.webcam_interval_seconds || 30);
+    }
+
+    const { data: qs } = await (supabase as any)
+      .from("questions")
+      .select("*, question_options(*)")
+      .eq("test_id", examId)
+      .order("order_index");
+    const orderedQuestions = applyAssessmentShuffling(qs || [], {
+      shuffleQuestions: Boolean(test?.shuffle_questions),
+      shuffleOptions: Boolean(test?.shuffle_options),
+      seed: `${user?.id || "anon"}_${examId}`,
+    });
+    setQuestions(orderedQuestions);
+
+    const { data: docs } = await (supabase as any)
+      .from("assessment_documents")
+      .select("*")
+      .eq("test_id", examId)
+      .order("created_at", { ascending: false });
+    setAssessmentDocuments(docs || []);
+
+    if (user?.id) {
+      const [{ data: existingResult }, { data: savedRows }] = await Promise.all([
+        (supabase as any)
+          .from("exam_results")
+          .select("status, started_at, tab_switches, manual_grading_pending, retake_authorized")
+          .eq("student_id", user.id)
+          .eq("test_id", examId)
+          .maybeSingle(),
+        (supabase as any)
+          .from("student_answers")
+          .select("question_id, selected_option_id, text_answer")
+          .eq("student_id", user.id)
+          .eq("test_id", examId),
+      ]);
+
+      const state = getStudentAssessmentState(test, existingResult);
+      if (state.isLocked) {
+        if (state.status === "Encerrado") {
+          setTabSwitches(existingResult?.tab_switches || test?.max_tab_switches || 3);
+          setTerminated(true);
+        } else if (state.status === "Concluído") {
+          setSubmittedHasOpen(Boolean(existingResult?.manual_grading_pending));
+          setSubmitted(true);
+        } else if (state.status === "Expirado") {
+          setLockedMessage("O prazo desta avaliação já terminou.");
+        }
+        return;
+      }
+
+      if (state.status === "Agendado") {
+        setLockedMessage("Esta avaliação ainda não atingiu a data de início.");
+        return;
+      }
+
+      if (state.status === "Expirado") {
+        setLockedMessage("O prazo para iniciar esta avaliação já expirou.");
+        return;
+      }
+
+      if (state.isRetakeAuthorized) {
+        setIsRetakeAuthorized(true);
+        setAnswers({});
+        setFlaggedIds([]);
+        setCurrentQ(0);
+        tabSwitchesRef.current = 0;
+        setTabSwitches(0);
+      }
+
+      if (state.isResume && existingResult) {
+        setIsResumedSession(true);
+        const restoredAnswers = buildRestoredAnswersMap(savedRows);
+        if (Object.keys(restoredAnswers).length > 0) {
+          setAnswers(restoredAnswers);
+        }
+        const prevSwitches = existingResult.tab_switches || 0;
+        tabSwitchesRef.current = prevSwitches;
+        setTabSwitches(prevSwitches);
+        if (test) {
+          const remaining = calculateRemainingSeconds(test.duration_minutes, existingResult.started_at);
+          setTimeLeft(Math.max(15, remaining));
+        }
+      }
+    }
+  }, [examId, user?.id]);
+
+  useEffect(() => {
+    loadSessionState();
+  }, [loadSessionState]);
+
+  // Se o admin/professor autorizar repetição enquanto o estudante está na página, desbloquear em tempo real
+  useEffect(() => {
+    if (!user?.id || !examId) return;
+    const channel = supabase
+      .channel(`exam-session-retake-${user.id}-${examId}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "exam_results", filter: `student_id=eq.${user.id}` },
+        (payload: any) => {
+          const row = payload?.new;
+          if (row?.test_id === examId && (row?.status === "retake_authorized" || row?.retake_authorized === true)) {
+            setStep("camera-check");
+            loadSessionState();
+          }
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
     };
-    load();
-  }, [examId]);
+  }, [user?.id, examId, loadSessionState]);
+
+  // Pré-verificação biométrica rápida antes de iniciar a avaliação
+  const runPreExamBiometricCheck = useCallback(async () => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth === 0) return null;
+    setPreExamFaceStatus("checking");
+    try {
+      const checkCanvas = document.createElement("canvas");
+      checkCanvas.width = video.videoWidth || 640;
+      checkCanvas.height = video.videoHeight || 480;
+      const ctx = checkCanvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(video, 0, 0, checkCanvas.width, checkCanvas.height);
+
+      const summary = await detectFaceCountAndGeometry(checkCanvas);
+      if (summary.label === "Erro ao analisar imagem facial") {
+        setPreExamFaceStatus("unavailable");
+        setPreExamFaceMessage("Câmara pronta (validação neural indisponível offline)");
+        return summary;
+      }
+      setPreExamFaceStatus(summary.status);
+      setPreExamFaceMessage(summary.label);
+      return summary;
+    } catch {
+      setPreExamFaceStatus("unavailable");
+      setPreExamFaceMessage("Câmara pronta para registo visual");
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (step !== "camera-check" || cameraStatus !== "granted" || !webcamActive) return;
+    const timer = setTimeout(() => {
+      runPreExamBiometricCheck();
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [step, cameraStatus, webcamActive, runPreExamBiometricCheck]);
+
+  // Sincronizar estado do modo ecrã inteiro
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      toast({ title: "Ecrã inteiro", description: "O navegador bloqueou a alternância automática." });
+    }
+  };
+
+  // Gravar rascunho automático de resposta individual em student_answers
+  const persistSingleAnswer = useCallback(async (questionId: string, value: string, isOpen: boolean) => {
+    if (!user?.id || !examId) return;
+    setDraftStatus("saving");
+    try {
+      const trimmed = value.trim();
+      const payload = {
+        student_id: user.id,
+        question_id: questionId,
+        test_id: examId,
+        selected_option_id: isOpen ? null : (trimmed || null),
+        text_answer: isOpen ? (trimmed || null) : null,
+        answered_at: new Date().toISOString(),
+      };
+      const { error } = await (supabase as any)
+        .from("student_answers")
+        .upsert(payload, { onConflict: "student_id,question_id" });
+      if (!error) {
+        setDraftStatus("saved");
+      }
+    } catch {
+      setDraftStatus("idle");
+    }
+  }, [user?.id, examId]);
+
+  const scheduleOpenAnswerSave = useCallback((questionId: string, value: string) => {
+    if (draftTimerRef.current[questionId]) {
+      clearTimeout(draftTimerRef.current[questionId]);
+    }
+    setDraftStatus("saving");
+    draftTimerRef.current[questionId] = setTimeout(() => {
+      persistSingleAnswer(questionId, value, true);
+    }, 600);
+  }, [persistSingleAnswer]);
+
+  const toggleFlagQuestion = (questionId: string) => {
+    setFlaggedIds((prev) =>
+      prev.includes(questionId) ? prev.filter((idItem) => idItem !== questionId) : [...prev, questionId]
+    );
+  };
 
   // Anti-cheat: detectar saída de aba, abandono de página e modo de exame
   useEffect(() => {
-    if (step !== "exam" || !user?.id || !examId) return;
+    if (step !== "exam" || submitted || terminated || !user?.id || !examId) return;
+
+    let unloadLogged = false;
 
     const registerTabSwitch = () => {
+      if (!shouldEnforceTabSwitchCheck({ isFieldwork, isFilePickerOpen: isFilePickerOpenRef.current })) {
+        return;
+      }
       const now = Date.now();
       if (!shouldCountTabSwitch(tabAwayStateRef.current, now)) {
         return;
@@ -475,6 +729,7 @@ export default function ExamSession() {
             tab_switches: action.nextCount,
             status: action.shouldTerminate ? "terminated" : "in_progress",
             finished_at: action.shouldTerminate ? new Date().toISOString() : undefined,
+            ...(action.shouldTerminate ? { retake_authorized: false } : {}),
           },
           { onConflict: "student_id,test_id" }
         )
@@ -500,6 +755,11 @@ export default function ExamSession() {
       registerTabSwitch();
     };
     const handleFocus = () => {
+      if (isFilePickerOpenRef.current) {
+        setTimeout(() => {
+          isFilePickerOpenRef.current = false;
+        }, 400);
+      }
       if (!document.hidden) {
         tabAwayStateRef.current.isAway = false;
       }
@@ -507,6 +767,8 @@ export default function ExamSession() {
 
     // Deteção de Abandono de Página (unloading/closing tab)
     const handleUnload = () => {
+      if (unloadLogged) return;
+      unloadLogged = true;
       logProctoringEvent(
         user.id,
         examId,
@@ -528,14 +790,24 @@ export default function ExamSession() {
       window.removeEventListener("beforeunload", handleUnload);
       window.removeEventListener("pagehide", handleUnload);
     };
-  }, [step, toast, maxTabSwitches, examId, user, stopWebcam]);
+  }, [step, submitted, terminated, isFieldwork, toast, maxTabSwitches, examId, user, stopWebcam]);
 
   // Anti-cheat: bloquear e registar copiar, colar e atalhos de sessão anormal
   useEffect(() => {
-    if (step !== "exam" || !user?.id || !examId) return;
+    if (step !== "exam" || submitted || terminated || !user?.id || !examId) return;
+
+    const lastShortcutLogByType: Record<string, number> = {};
+    const shouldLogShortcut = (eventType: string) => {
+      const now = Date.now();
+      const prev = lastShortcutLogByType[eventType] || 0;
+      if (now - prev < 1500) return false;
+      lastShortcutLogByType[eventType] = now;
+      return true;
+    };
 
     const handleCopy = (e: Event) => {
       e.preventDefault();
+      if (!shouldLogShortcut("tentativa_copia")) return;
       logProctoringEvent(
         user.id,
         examId,
@@ -547,6 +819,7 @@ export default function ExamSession() {
 
     const handlePaste = (e: Event) => {
       e.preventDefault();
+      if (!shouldLogShortcut("tentativa_cola")) return;
       logProctoringEvent(
         user.id,
         examId,
@@ -557,20 +830,24 @@ export default function ExamSession() {
     };
 
     const blockKeys = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       const key = e.key.toLowerCase();
       // Bloqueio de Cópia / Cola
-      if (e.ctrlKey && ["c", "v", "x", "a"].includes(key)) {
+      if ((e.ctrlKey || e.metaKey) && ["c", "v", "x", "a"].includes(key)) {
         e.preventDefault();
-        if (key === "c") {
+        if (key === "c" && shouldLogShortcut("tentativa_copia")) {
           logProctoringEvent(user.id, examId, "tentativa_copia", "Atalho Ctrl+C utilizado na prova");
-        } else if (key === "v") {
+          toast({ title: "Ação bloqueada", description: "Tentativa de cópia registada no relatório de segurança.", variant: "destructive" });
+        } else if (key === "v" && shouldLogShortcut("tentativa_cola")) {
           logProctoringEvent(user.id, examId, "tentativa_cola", "Atalho Ctrl+V utilizado na prova");
+          toast({ title: "Ação bloqueada", description: "Tentativa de colagem registada no relatório de segurança.", variant: "destructive" });
         }
       }
 
       // Bloqueio de DevTools e Alterações Anormais na Sessão
       if (e.key === "F12" || ((e.ctrlKey || e.metaKey) && e.shiftKey && ["i", "j", "c"].includes(key))) {
         e.preventDefault();
+        if (!shouldLogShortcut("sessao_anormal")) return;
         logProctoringEvent(
           user.id,
           examId,
@@ -594,7 +871,7 @@ export default function ExamSession() {
       document.removeEventListener("contextmenu", handleContextMenu);
       document.removeEventListener("keydown", blockKeys);
     };
-  }, [step, user, examId, toast]);
+  }, [step, submitted, terminated, user, examId, toast]);
 
   // Tirar fotos durante o exame (inicial + intervalo contínuo)
   useEffect(() => {
@@ -618,7 +895,10 @@ export default function ExamSession() {
     if (step !== "exam" || !timeLeft || submitted || terminated) return;
     const timer = setInterval(() => {
       setTimeLeft(prev => {
-        if (prev <= 1) { handleSubmit(); return 0; }
+        if (prev <= 1) {
+          handleSubmitRef.current();
+          return 0;
+        }
         return prev - 1;
       });
     }, 1000);
@@ -666,23 +946,34 @@ export default function ExamSession() {
   }, [examId, user]);
 
   const handleStartExam = async () => {
+    const faceCheck = await runPreExamBiometricCheck();
+    if (faceCheck?.status === "multiple_faces") {
+      toast({
+        title: "Mais do que um rosto detetado",
+        description: "Certifica-te de que estás sozinho(a) diante da câmara antes de iniciar.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setStep("exam");
-    if (user?.id && examId) {
+    if (user?.id && examId && !isResumedSession) {
       try {
         await (supabase as any).from("exam_results").upsert({
           student_id: user.id,
           test_id: examId,
           status: "in_progress",
           started_at: new Date().toISOString(),
+          finished_at: null,
+          completed_at: null,
+          score: null,
+          max_score: null,
+          manual_grading_pending: false,
           tab_switches: 0,
+          retake_authorized: isRetakeAuthorized,
         }, { onConflict: "student_id,test_id" });
 
-        logProctoringEvent(
-          user.id,
-          examId,
-          "saida_modo_exame",
-          "Início de sessão de avaliação supervisionada"
-        );
+        logExamSessionStarted(user.id, examId);
       } catch (e) {
         console.error("Erro ao registar início do exame:", e);
       }
@@ -707,6 +998,9 @@ export default function ExamSession() {
         max_score: null,
         tab_switches: tabSwitches,
         status: "completed",
+        retake_authorized: false,
+        finished_at: new Date().toISOString(),
+        completed_at: new Date().toISOString(),
       }, { onConflict: "student_id,test_id" });
       stopWebcam();
       setSubmitted(true);
@@ -754,7 +1048,9 @@ export default function ExamSession() {
       tab_switches: tabSwitches,
       status: "completed",
       manual_grading_pending: hasOpenQuestions,
+      retake_authorized: false,
       finished_at: new Date().toISOString(),
+      completed_at: new Date().toISOString(),
     }, { onConflict: "student_id,test_id" });
 
     stopWebcam();
@@ -768,117 +1064,259 @@ export default function ExamSession() {
     });
   };
 
+  useEffect(() => {
+    handleSubmitRef.current = handleSubmit;
+  });
+
+  const checklist = getSubmissionChecklist(questions, answers, flaggedIds);
+  const questionTextClass =
+    fontScale === "xlarge" ? "text-lg sm:text-xl" : fontScale === "large" ? "text-base sm:text-lg" : "text-base sm:text-lg";
+  const optionTextClass =
+    fontScale === "xlarge" ? "text-base" : fontScale === "large" ? "text-[15px]" : "text-sm";
+
+  if (lockedMessage) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background text-foreground p-4">
+        <Card className="max-w-md w-full overflow-hidden rounded-2xl border border-border shadow-elevated bg-card">
+          <div className="gradient-hero text-white p-6 text-center">
+            <Clock className="h-11 w-11 mx-auto mb-2 opacity-90" />
+            <h2 className="text-xl font-heading font-bold">Acesso Indisponível</h2>
+          </div>
+          <CardContent className="p-6 text-center space-y-4">
+            <p className="text-sm text-muted-foreground">{lockedMessage}</p>
+            <Button className="w-full" onClick={() => navigate("/student/tests")}>Voltar às Avaliações</Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  const answeredCount = questions.filter((qItem) => {
+    const val = answers[qItem.id];
+    return typeof val === "string" && val.trim() !== "";
+  }).length;
+  const totalPoints = questions.reduce((sum, qItem) => sum + getQuestionPoints(qItem), 0);
+  const progressPercent = isFieldwork
+    ? (submissionFile || submissionUrl ? 100 : 0)
+    : Math.round((answeredCount / Math.max(questions.length, 1)) * 100);
+
   // ===== ECRÃ DE VERIFICAÇÃO DA CÂMERA =====
   if (step === "camera-check") {
     return (
-      <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(255,255,255,0.12),_transparent_45%),linear-gradient(135deg,_#0f172a,_#111827)] flex items-center justify-center p-4">
-        <Card className="max-w-lg w-full shadow-2xl border-white/10 bg-white/95">
-          <CardContent className="p-8 space-y-6">
-            <div className="text-center space-y-2">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                <Shield className="h-7 w-7" />
-              </div>
-              <h2 className="text-2xl font-bold">Início da avaliação</h2>
-              <p className="text-sm text-muted-foreground">
-                A câmera fica activa para registo de segurança e as capturas são guardadas automaticamente durante a prova.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-xl border bg-slate-50 p-3 text-center">
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Estado</p>
-                <p className="mt-1 text-sm font-semibold">{cameraStatus === "granted" ? "Pronta" : cameraStatus === "denied" ? "Bloqueada" : cameraStatus === "checking" ? "A iniciar" : "Em espera"}</p>
-              </div>
-              <div className="rounded-xl border bg-slate-50 p-3 text-center">
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Fotos</p>
-                <p className="mt-1 text-sm font-semibold text-emerald-600">Contínuas (Ativas)</p>
-              </div>
-              <div className="rounded-xl border bg-slate-50 p-3 text-center">
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Anti-cola</p>
-                <p className="mt-1 text-sm font-semibold">Ativo</p>
-              </div>
-            </div>
-
-            <div className="relative w-full h-60 bg-slate-950 rounded-2xl overflow-hidden border border-slate-200 flex items-center justify-center">
-              {cameraStatus === "granted" ? (
-                <>
-                  <video ref={setVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
-                  <canvas ref={canvasRef} className="hidden" />
-                  <div className="absolute top-3 left-3 bg-black/75 backdrop-blur-md rounded-full px-3 py-1 flex items-center gap-2 border border-white/20">
-                    <span className={`h-2.5 w-2.5 rounded-full ${motionLevel > 35 ? "bg-amber-400 animate-ping" : "bg-emerald-400 animate-pulse"}`} />
-                    <span className="text-xs text-white font-medium">Movimento: {motionText} ({motionLevel}%)</span>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={photoStatus === "capturing"}
-                    className="absolute top-3 right-3 text-xs gap-1.5 shadow-md bg-black/70 hover:bg-black/90 disabled:opacity-60 text-white border border-white/20 transition-all"
-                    onClick={() => capturePhoto("teste na verificação", true)}
-                  >
-                    {photoStatus === "capturing" ? (
-                      <><Camera className="h-3.5 w-3.5 animate-pulse" /> A capturar...</>
-                    ) : photoStatus === "saved" ? (
-                      <><Camera className="h-3.5 w-3.5 text-emerald-400" /> ✓ Capturada!</>
-                    ) : (
-                      <><Camera className="h-3.5 w-3.5 text-emerald-400" /> Testar Foto</>
+      <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center p-4 sm:p-6">
+        <Card className="max-w-4xl w-full shadow-elevated border border-border bg-card overflow-hidden rounded-2xl">
+          {/* Cabeçalho Institucional da Plataforma */}
+          <div className="gradient-hero text-white p-6 sm:p-7">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-11 h-11 rounded-xl bg-white/15 border border-white/25 backdrop-blur-sm flex items-center justify-center text-white font-heading font-bold text-base shrink-0">
+                  UO
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Badge className="bg-white/20 hover:bg-white/20 text-white border-0 text-[10px] font-semibold uppercase tracking-wider">
+                      {isFieldwork ? "Trabalho de Campo" : "Avaliação Supervisionada"}
+                    </Badge>
+                    {(testInfo as any)?.subjects?.name && (
+                      <Badge className="bg-black/25 hover:bg-black/25 text-white/90 border border-white/15 text-[10px]">
+                        {(testInfo as any).subjects.name}
+                      </Badge>
                     )}
-                  </Button>
-                  <div className="absolute inset-x-3 bottom-3 rounded-xl bg-black/70 px-3 py-2 text-center text-xs font-medium text-white flex items-center justify-between">
-                    <span>{cameraMessage || "Câmera pronta para iniciar"}</span>
-                    <span className="text-[10px] text-emerald-300 font-mono">{photoCount} foto(s)</span>
                   </div>
-                </>
-              ) : cameraStatus === "denied" ? (
-                <div className="text-center">
-                  <CameraOff className="h-14 w-14 text-red-400 mx-auto mb-2" />
-                  <p className="text-red-400 font-medium">Câmera bloqueada</p>
+                  <h1 className="text-xl sm:text-2xl font-heading font-bold text-white mt-1.5 truncate">
+                    {testInfo?.title || "Preparação da Avaliação"}
+                  </h1>
                 </div>
-              ) : cameraStatus === "checking" ? (
-                <div className="text-center">
-                  <Camera className="h-12 w-12 text-slate-400 mx-auto mb-2 animate-pulse" />
-                  <p className="text-slate-400 text-sm">A iniciar câmera...</p>
-                </div>
-              ) : (
-                <div className="text-center">
-                  <Eye className="h-12 w-12 text-slate-500 mx-auto mb-2" />
-                  <p className="text-slate-400 text-sm">Clica em "Activar Câmera"</p>
-                </div>
-              )}
-            </div>
-
-            <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 space-y-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-blue-900">
-                <Sparkles className="h-4 w-4 text-blue-600" /> Permissão Simples da Câmera
               </div>
-              <p className="text-xs text-blue-700 leading-relaxed">
-                Ao clicar no botão abaixo, o seu navegador irá exibir uma mensagem a perguntar: <strong className="text-blue-900 font-semibold">"Permitir o uso da câmera?"</strong>. Basta clicar em <strong className="text-blue-900 font-semibold">"Permitir"</strong> para iniciar a prova.
-              </p>
-            </div>
 
-            {cameraStatus === "denied" && (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 space-y-1 text-center">
-                <p className="text-sm font-semibold text-amber-800">Permissão Pendente</p>
-                <p className="text-xs text-amber-700">Clica no botão abaixo para o navegador solicitar a permissão da câmera novamente.</p>
+              <div className="flex items-center gap-3 text-xs text-white/90 bg-white/10 border border-white/15 rounded-xl px-3.5 py-2">
+                <Clock className="h-4 w-4 shrink-0" />
+                <span>{testInfo?.duration_minutes || 30} min</span>
+                {!isFieldwork && (
+                  <>
+                    <span className="opacity-40">|</span>
+                    <span>{questions.length} questões</span>
+                  </>
+                )}
               </div>
-            )}
+            </div>
+          </div>
 
-            <div className="space-y-3">
-              {cameraStatus === "idle" || cameraStatus === "denied" ? (
-                <Button className="w-full gap-2 bg-blue-600 hover:bg-blue-700 text-white font-medium py-5 text-sm shadow-md" onClick={startCamera}>
-                  <Camera className="h-5 w-5 animate-pulse" /> {cameraStatus === "denied" ? "Pedir Permissão da Câmera Novamente" : "Permitir Câmera no Navegador"}
-                </Button>
-              ) : cameraStatus === "checking" ? (
-                <Button className="w-full py-5 text-sm font-medium" disabled>
-                  <Camera className="h-4 w-4 animate-spin mr-2" /> A solicitar permissão ao navegador...
-                </Button>
-              ) : (
-                <Button className="w-full gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-5 text-sm shadow-md" onClick={handleStartExam}>
-                  <CheckCircle2 className="h-5 w-5" /> Iniciar Avaliação
-                </Button>
-              )}
-              <Button variant="ghost" className="w-full text-muted-foreground" onClick={() => navigate(-1)}>
-                Voltar
-              </Button>
+          <CardContent className="p-6 sm:p-7 space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Pré-visualização da Câmara */}
+              <div className="lg:col-span-7 space-y-3">
+                <div className="relative w-full h-64 sm:h-72 bg-slate-950 rounded-2xl overflow-hidden border border-border shadow-card flex items-center justify-center">
+                  {cameraStatus === "granted" ? (
+                    <>
+                      <video ref={setVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
+                      <canvas ref={canvasRef} className="hidden" />
+                      <div className="absolute top-3 left-3 bg-black/70 backdrop-blur-md rounded-full px-3 py-1 flex items-center gap-2 border border-white/15">
+                        <span className={`h-2 w-2 rounded-full ${motionLevel > 35 ? "bg-amber-400 animate-ping" : "bg-emerald-400 animate-pulse"}`} />
+                        <span className="text-xs text-white font-medium">{motionText}</span>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={photoStatus === "capturing"}
+                        className="absolute top-3 right-3 text-xs gap-1.5 shadow-md bg-black/70 hover:bg-black/90 disabled:opacity-60 text-white border border-white/20 transition-all"
+                        onClick={() => capturePhoto("teste na verificação", true)}
+                      >
+                        {photoStatus === "capturing" ? (
+                          <><Camera className="h-3.5 w-3.5 animate-pulse" /> A capturar...</>
+                        ) : photoStatus === "saved" ? (
+                          <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" /> Capturada</>
+                        ) : (
+                          <><Camera className="h-3.5 w-3.5 text-emerald-400" /> Testar Foto</>
+                        )}
+                      </Button>
+                      <div className="absolute inset-x-3 bottom-3 rounded-xl bg-black/70 backdrop-blur-sm px-3.5 py-2 text-xs font-medium text-white flex items-center justify-between border border-white/10 gap-2">
+                        <span className="truncate">
+                          {preExamFaceStatus === "checking"
+                            ? "A validar rosto na câmara..."
+                            : preExamFaceMessage || cameraMessage || "Câmara pronta para iniciar"}
+                        </span>
+                        <span
+                          className={`text-[11px] font-mono shrink-0 ${
+                            preExamFaceStatus === "single_face"
+                              ? "text-emerald-300"
+                              : preExamFaceStatus === "multiple_faces" || preExamFaceStatus === "no_face"
+                              ? "text-amber-300"
+                              : "text-emerald-300"
+                          }`}
+                        >
+                          {preExamFaceStatus === "single_face"
+                            ? "Rosto OK"
+                            : preExamFaceStatus === "multiple_faces"
+                            ? "Vários rostos"
+                            : preExamFaceStatus === "no_face"
+                            ? "Ajustar rosto"
+                            : `${photoCount} captura(s)`}
+                        </span>
+                      </div>
+                    </>
+                  ) : cameraStatus === "denied" ? (
+                    <div className="text-center px-6 space-y-2">
+                      <div className="w-12 h-12 rounded-full bg-destructive/15 flex items-center justify-center mx-auto">
+                        <CameraOff className="h-6 w-6 text-red-400" />
+                      </div>
+                      <p className="text-red-400 font-medium text-sm">Câmara bloqueada</p>
+                      <p className="text-xs text-slate-400 max-w-xs mx-auto">
+                        {cameraMessage || "Permite o acesso à câmara no navegador para avançar."}
+                      </p>
+                    </div>
+                  ) : cameraStatus === "checking" ? (
+                    <div className="text-center space-y-2">
+                      <Camera className="h-10 w-10 text-slate-400 mx-auto animate-pulse" />
+                      <p className="text-slate-300 text-sm font-medium">A iniciar câmara...</p>
+                    </div>
+                  ) : (
+                    <div className="text-center space-y-2 px-6">
+                      <Eye className="h-10 w-10 text-slate-400 mx-auto" />
+                      <p className="text-slate-300 text-sm font-medium">Clica em &quot;Permitir Câmara&quot; para validar o vídeo</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Painel de Regras & Estado */}
+              <div className="lg:col-span-5 space-y-4">
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="rounded-xl border border-border bg-muted/40 p-3 text-center">
+                    <p className="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground">Câmara</p>
+                    <p className={`mt-1 text-xs font-bold ${cameraStatus === "granted" ? "text-emerald-600 dark:text-emerald-400" : cameraStatus === "denied" ? "text-destructive" : "text-foreground"}`}>
+                      {cameraStatus === "granted" ? "Pronta" : cameraStatus === "denied" ? "Bloqueada" : cameraStatus === "checking" ? "A ligar" : "Em espera"}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-muted/40 p-3 text-center">
+                    <p className="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground">Capturas</p>
+                    <p className="mt-1 text-xs font-bold text-foreground">A cada {photoIntervalSeconds}s</p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-muted/40 p-3 text-center">
+                    <p className="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground">Saídas Aba</p>
+                    <p className="mt-1 text-xs font-bold text-foreground">Máx. {maxTabSwitches}</p>
+                  </div>
+                </div>
+
+                {isRetakeAuthorized && !isResumedSession && (
+                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-foreground">
+                    <p className="font-semibold text-emerald-700 dark:text-emerald-300">Repetição Autorizada</p>
+                    <p className="mt-0.5 text-muted-foreground">
+                      O docente ou administrador libertou uma nova tentativa para esta avaliação.
+                    </p>
+                  </div>
+                )}
+
+                {isResumedSession && (
+                  <div className="rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs text-foreground">
+                    <p className="font-semibold">Sessão em curso detetada</p>
+                    <p className="mt-0.5 text-muted-foreground">
+                      As tuas respostas guardadas e o tempo restante foram preservados.
+                    </p>
+                  </div>
+                )}
+
+                <div className="rounded-xl border border-border bg-muted/30 p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-sm font-heading font-semibold text-foreground">
+                    <Shield className="h-4 w-4 text-primary shrink-0" /> Condições de Supervisão
+                  </div>
+                  <ul className="text-xs text-muted-foreground space-y-1.5 leading-relaxed">
+                    {isFieldwork ? (
+                      <>
+                        <li>• Podes descarregar o enunciado e selecionar o PDF do teu computador sem penalização.</li>
+                        <li>• A câmara continua ativa para validar a tua identidade durante a entrega.</li>
+                      </>
+                    ) : (
+                      <>
+                        <li>• Mantém este separador ativo durante toda a avaliação.</li>
+                        <li>• As respostas são gravadas automaticamente como rascunho.</li>
+                        <li>• A câmara regista fotogramas periódicos para validação docente.</li>
+                      </>
+                    )}
+                    {!isFieldwork && totalPoints > 0 && (
+                      <li>• Pontuação máxima prevista: <strong className="text-foreground">{totalPoints} pontos</strong>.</li>
+                    )}
+                  </ul>
+                </div>
+
+                {cameraStatus === "denied" && (
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+                    <p className="font-semibold">Permissão pendente no navegador</p>
+                    <p className="mt-0.5 opacity-90">Clica no botão abaixo e autoriza a câmara na barra de endereço.</p>
+                  </div>
+                )}
+
+                <div className="space-y-2.5 pt-1">
+                  {cameraStatus === "idle" || cameraStatus === "denied" ? (
+                    <Button className="w-full gap-2 gradient-primary text-white font-medium h-11 text-sm shadow-card hover:opacity-95" onClick={startCamera}>
+                      <Camera className="h-4 w-4" />
+                      {cameraStatus === "denied" ? "Solicitar Câmara Novamente" : "Permitir Câmara no Navegador"}
+                    </Button>
+                  ) : cameraStatus === "checking" ? (
+                    <Button className="w-full h-11 text-sm font-medium" disabled>
+                      <Camera className="h-4 w-4 animate-spin mr-2" /> A solicitar permissão...
+                    </Button>
+                  ) : (
+                    <>
+                      <Button className="w-full gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold h-11 text-sm shadow-card" onClick={handleStartExam}>
+                        <CheckCircle2 className="h-4 w-4" /> {isResumedSession ? "Retomar Avaliação" : "Iniciar Avaliação"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="w-full text-xs text-muted-foreground"
+                        onClick={runPreExamBiometricCheck}
+                      >
+                        Revalidar Enquadramento Facial
+                      </Button>
+                    </>
+                  )}
+                  <Button variant="outline" className="w-full text-muted-foreground h-10" onClick={() => navigate(-1)}>
+                    Voltar
+                  </Button>
+                </div>
+              </div>
             </div>
           </CardContent>
         </Card>
@@ -889,12 +1327,18 @@ export default function ExamSession() {
   // ===== ECRÃS DE FIM =====
   if (terminated) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background p-4">
-        <Card className="max-w-md w-full text-center p-8">
-          <AlertTriangle className="h-16 w-16 text-destructive mx-auto mb-4" />
-          <h2 className="text-2xl font-bold mb-2">Teste Encerrado</h2>
-          <p className="text-muted-foreground mb-4">Excedeste o limite de saídas da aba (3/3).</p>
-          <Button onClick={() => navigate("/student/tests")}>Voltar</Button>
+      <div className="min-h-screen flex items-center justify-center bg-background text-foreground p-4">
+        <Card className="max-w-md w-full overflow-hidden rounded-2xl border border-border shadow-elevated bg-card">
+          <div className="bg-destructive text-destructive-foreground p-6 text-center">
+            <AlertTriangle className="h-12 w-12 mx-auto mb-2" />
+            <h2 className="text-xl font-heading font-bold">Avaliação Encerrada</h2>
+          </div>
+          <CardContent className="p-6 text-center space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Excedeste o limite de saídas da aba ({tabSwitches}/{maxTabSwitches}) para <strong className="text-foreground">{testInfo?.title || "esta avaliação"}</strong>.
+            </p>
+            <Button className="w-full" onClick={() => navigate("/student/tests")}>Voltar às Avaliações</Button>
+          </CardContent>
         </Card>
       </div>
     );
@@ -902,16 +1346,35 @@ export default function ExamSession() {
 
   if (submitted) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background p-4">
-        <Card className="max-w-md w-full text-center p-8">
-          <Shield className="h-16 w-16 text-secondary mx-auto mb-4" />
-          <h2 className="text-2xl font-bold mb-2">Avaliação Concluída!</h2>
-          <p className="text-muted-foreground mb-4">
-            {submittedHasOpen
-              ? "As tuas respostas foram submetidas com sucesso. As perguntas abertas serão corrigidas pelo docente."
-              : "As tuas respostas foram submetidas."}
-          </p>
-          <Button onClick={() => navigate("/student/results")}>Ver Resultados</Button>
+      <div className="min-h-screen flex items-center justify-center bg-background text-foreground p-4">
+        <Card className="max-w-md w-full overflow-hidden rounded-2xl border border-border shadow-elevated bg-card">
+          <div className="gradient-hero text-white p-6 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center mx-auto mb-3">
+              <CheckCircle2 className="h-7 w-7 text-emerald-300" />
+            </div>
+            <h2 className="text-xl font-heading font-bold">Avaliação Concluída!</h2>
+            <p className="text-xs text-white/80 mt-1">{testInfo?.title || "Submissão registada"}</p>
+          </div>
+          <CardContent className="p-6 text-center space-y-4">
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              {submittedHasOpen
+                ? "As tuas respostas foram submetidas com sucesso. As perguntas abertas serão corrigidas pelo docente."
+                : "As tuas respostas foram submetidas e registadas com segurança."}
+            </p>
+            {!isFieldwork && (
+              <div className="rounded-xl bg-muted/40 border border-border p-3 text-xs text-muted-foreground">
+                Questões respondidas: <strong className="text-foreground">{answeredCount} de {questions.length}</strong>
+              </div>
+            )}
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+              <Button variant="outline" className="flex-1" onClick={() => navigate("/student/tests")}>
+                Voltar
+              </Button>
+              <Button className="flex-1 gradient-primary text-white" onClick={() => navigate("/student/results")}>
+                Ver Resultados
+              </Button>
+            </div>
+          </CardContent>
         </Card>
       </div>
     );
@@ -921,246 +1384,491 @@ export default function ExamSession() {
 
   // ===== ECRÃ DO EXAME =====
   return (
-    <div className="min-h-screen bg-background" style={{ userSelect: "none" }}>
+    <div className="min-h-screen bg-background text-foreground" style={{ userSelect: "none" }}>
       {showWarning && (
-        <div className="fixed inset-0 z-50 bg-red-600/90 flex items-center justify-center">
-          <div className="text-center text-white">
-            <AlertTriangle className="h-20 w-20 mx-auto mb-4 animate-bounce" />
-            <h2 className="text-3xl font-bold mb-2">Aviso de Fraude</h2>
-            <p className="text-xl">Saída da aba detectada! {tabSwitches}/3</p>
+        <div className="fixed inset-0 z-50 bg-destructive/95 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="text-center text-white space-y-2 max-w-md">
+            <AlertTriangle className="h-16 w-16 mx-auto mb-3 animate-bounce" />
+            <h2 className="text-2xl sm:text-3xl font-heading font-bold">Saída de Separador Detetada</h2>
+            <p className="text-base text-white/90">
+              Registo de mudança de janela: <span className="font-mono font-bold">{tabSwitches}/{maxTabSwitches}</span>
+            </p>
           </div>
         </div>
       )}
 
-      {/* Barra superior */}
-      <div className="h-14 bg-primary flex items-center justify-between px-4 text-primary-foreground">
-        <div className="flex items-center gap-3">
-          <Shield className="h-5 w-5" />
-          <span className="font-semibold text-sm">{testInfo?.title || "Teste"}</span>
-          <Badge className="bg-white/20 text-white text-[9px]">ANTI-COLA</Badge>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap justify-end">
-          {webcamActive && (
-            <div className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 ${cameraReady ? "bg-white/15" : "bg-red-500/20"}`}>
-              <Camera className={`h-4 w-4 ${cameraReady ? "text-emerald-300 animate-pulse" : "text-red-300"}`} />
-              <span className="text-[10px] text-white">
-                {cameraReady ? (lastPhotoTime ? `Foto às ${lastPhotoTime}` : "Câmera ativa") : "Câmera indisponível"}
-              </span>
-              <span className="text-[9px] text-emerald-300 bg-black/30 rounded px-1.5 py-0.5">{motionLevel}%</span>
+      {/* Barra superior institucional */}
+      <header className="sticky top-0 z-30 gradient-hero text-white shadow-elevated">
+        <div className="max-w-6xl mx-auto min-h-14 py-2.5 px-4 sm:px-6 flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center font-heading font-bold text-xs shrink-0">
+              UO
             </div>
-          )}
-          <Badge className={`text-[10px] ${photoStatus === "saved" ? "bg-emerald-500/20 text-emerald-200" : photoStatus === "capturing" ? "bg-amber-500/20 text-amber-200" : "bg-white/15 text-white"}`}>
-            {photoStatus === "saved" ? "Capturada" : photoStatus === "capturing" ? "A guardar..." : `${photoCount} foto(s)`}
-          </Badge>
-          {tabSwitches > 0 && (
-            <Badge variant="destructive" className="text-[10px]">{tabSwitches}/3</Badge>
-          )}
-          <div className="flex items-center gap-1">
-            <Clock className="h-4 w-4" />
-            <span className={`font-mono text-sm font-bold ${timeLeft < 300 ? "text-red-300 animate-pulse" : ""}`}>
-              {formatTime(timeLeft)}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Progresso */}
-      <div className="px-4 py-2 bg-card border-b">
-        <div className="flex items-center justify-between mb-1">
-          <span className="text-xs text-muted-foreground">Questão {currentQ + 1} de {questions.length}</span>
-          <span className="text-xs text-muted-foreground">{Math.round(((currentQ + 1) / Math.max(questions.length, 1)) * 100)}%</span>
-        </div>
-        <Progress value={((currentQ + 1) / Math.max(questions.length, 1)) * 100} className="h-2" />
-      </div>
-
-      {/* Preview da câmera - widget do estudante */}
-      {webcamActive && (
-        <div className="fixed bottom-4 right-4 z-40 select-none flex flex-col items-center">
-          <div className={`relative rounded-xl overflow-hidden shadow-2xl border-2 transition-colors ${motionLevel > 35 ? "border-amber-400 shadow-amber-500/20" : "border-emerald-400 shadow-emerald-500/20"}`} style={{ width: 170, height: 125 }}>
-            <video ref={setVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
-            {/* Indicador de gravação e movimento */}
-            <div className="absolute top-1.5 left-1.5 flex items-center gap-1 bg-black/75 rounded-full px-1.5 py-0.5 border border-white/10">
-              <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse inline-block" />
-              <span className="text-[8px] text-white font-medium">REC</span>
-            </div>
-            {/* Badge de movimento em tempo real */}
-            <div className="absolute top-1.5 right-1.5 bg-black/75 rounded-full px-1.5 py-0.5 border border-white/10">
-              <span className="text-[8px] text-emerald-300 font-mono font-medium">{motionLevel}%</span>
-            </div>
-            {/* Contador de fotos */}
-            <div className="absolute bottom-1 right-1 bg-black/75 rounded px-1.5 py-0.5 border border-white/10">
-              <span className="text-[8px] text-emerald-300 font-medium">{photoCount} fotos</span>
-            </div>
-            {/* Estado de movimento e Face Match */}
-            <div className="absolute bottom-1 left-1 bg-black/80 rounded px-1.5 py-0.5 border border-white/10 flex items-center gap-1">
-              <span className={`text-[8px] font-medium ${motionLevel > 35 ? "text-amber-300" : "text-slate-300"}`}>{motionText}</span>
-              {faceMatchScore !== null && (
-                <span className={`text-[8px] font-bold ml-1 border-l border-white/20 pl-1 ${faceMatchStatus === "matched" ? "text-emerald-300" : faceMatchStatus === "warning" ? "text-amber-300" : "text-red-400"}`}>
-                  {faceMatchScore}%
-                </span>
-              )}
-            </div>
-          </div>
-          <Button
-            size="sm"
-            disabled={photoStatus === "capturing"}
-            onClick={() => capturePhoto("captura manual do estudante", true)}
-            className="mt-1.5 w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-800 disabled:opacity-70 text-white text-[10px] h-7 py-0 px-2 gap-1 rounded-lg shadow transition-all"
-          >
-            {photoStatus === "capturing" ? (
-              <><Camera className="h-3 w-3 animate-pulse" /> A capturar...</>
-            ) : photoStatus === "saved" ? (
-              <><Camera className="h-3 w-3 text-emerald-300" /> ✓ Capturada!</>
-            ) : (
-              <><Camera className="h-3 w-3" /> Tirar Foto Agora</>
-            )}
-          </Button>
-        </div>
-      )}
-
-      {/* Questão / submissão */}
-      <div className="max-w-3xl mx-auto p-4 md:p-8">
-        {isFieldwork ? (
-          <Card className="shadow-md border-blue-200 bg-blue-50/40">
-            <CardContent className="p-6 space-y-4">
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <Upload className="h-5 w-5 text-blue-600" />
-                <h3 className="text-lg font-semibold">Submissão do Trabalho de Campo</h3>
+                <span className="font-heading font-semibold text-sm truncate">{testInfo?.title || "Avaliação"}</span>
+                <Badge className="bg-white/20 hover:bg-white/20 text-white border-0 text-[9px] hidden sm:inline-flex">
+                  {isFieldwork ? "TRABALHO DE CAMPO" : "SUPERVISIONADA"}
+                </Badge>
               </div>
-              <p className="text-sm text-muted-foreground">
-                O professor disponibilizou o enunciado/documento abaixo. Submete um PDF com o teu trabalho para avaliação.
-              </p>
-              {assessmentDocuments.length > 0 && (
-                <div className="rounded-lg border border-blue-200 bg-white/70 p-3 space-y-2">
-                  <div className="flex items-center gap-2 text-sm font-medium text-blue-700">
-                    <FileText className="h-4 w-4" /> Documentos disponibilizados
-                  </div>
-                  {assessmentDocuments.map((doc: any) => (
-                    <a key={doc.id} href={doc.file_url} target="_blank" rel="noreferrer" className="flex items-center gap-2 text-sm text-blue-700 underline underline-offset-2">
-                      <FileText className="h-4 w-4" /> {doc.file_name}
-                    </a>
-                  ))}
-                </div>
+              {(testInfo as any)?.subjects?.name && (
+                <p className="text-[11px] text-white/75 truncate">{(testInfo as any).subjects.name}</p>
               )}
-              <div className="space-y-2">
-                <Label htmlFor="fieldwork-file" className="text-sm">PDF do trabalho</Label>
-                <Input id="fieldwork-file" type="file" accept="application/pdf" onChange={(e) => setSubmissionFile(e.target.files?.[0] || null)} />
-                {submissionFile && <p className="text-xs text-muted-foreground">Selecionado: {submissionFile.name}</p>}
-                {submissionMessage && <p className={`text-xs ${submissionMessage.includes("sucesso") ? "text-green-600" : submissionMessage.includes("obrigatório") ? "text-red-600" : "text-muted-foreground"}`}>{submissionMessage}</p>}
-                <p className="text-[11px] text-blue-700">O PDF deve ser enviado antes de concluir a avaliação para ficar registado corretamente.</p>
-              </div>
-            </CardContent>
-          </Card>
-        ) : q ? (
-          <Card className="shadow-md">
-            <CardContent className="p-6">
-              <div className="flex items-start justify-between gap-3 mb-4">
-                <h3 className="text-lg font-semibold">{getQuestionText(q)}</h3>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <Badge variant="secondary" className="text-[10px]">
-                    {isOpenEndedQuestion(q) ? "Pergunta Aberta" : "Múltipla Escolha"}
-                  </Badge>
-                  <Badge variant="outline" className="text-[10px]">
-                    {getQuestionPoints(q)} pt
-                  </Badge>
-                </div>
-              </div>
-              
-              {/* Exibição de imagem associada à questão caso exista */}
-              {(q.image_url || q.image || q.media_url || q.photo_url || q.attachment_url) && (
-                <div className="mb-6 rounded-xl overflow-hidden border bg-slate-950/5 flex justify-center p-2">
-                  <img
-                    src={q.image_url || q.image || q.media_url || q.photo_url || q.attachment_url}
-                    alt="Imagem da questão"
-                    className="max-h-80 object-contain rounded-lg shadow-sm"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).style.display = "none";
-                    }}
-                  />
-                </div>
-              )}
+            </div>
+          </div>
 
-              {isOpenEndedQuestion(q) ? (
-                <div className="space-y-2">
-                  <Label htmlFor={`open-answer-${q.id}`} className="text-xs text-muted-foreground flex items-center gap-1.5">
-                    <AlignLeft className="h-3.5 w-3.5 text-primary" />
-                    Escreve a tua resposta com clareza no campo abaixo:
-                  </Label>
-                  <Textarea
-                    id={`open-answer-${q.id}`}
-                    rows={6}
-                    style={{ userSelect: "text" }}
-                    className="select-text text-sm leading-relaxed"
-                    placeholder="Escreve a tua resposta detalhada aqui..."
-                    value={answers[q.id] || ""}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setAnswers((prev) => ({ ...prev, [q.id]: val }));
-                    }}
-                    onBlur={() => {
-                      if (answers[q.id]?.trim()) {
-                        capturePhoto("resposta à pergunta aberta");
-                      }
-                    }}
-                  />
-                  <p className="text-[11px] text-muted-foreground text-right">
-                    {(answers[q.id] || "").length} caracteres
-                  </p>
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            {webcamActive && (
+              <div className={`hidden md:flex items-center gap-1.5 rounded-full px-3 py-1 border border-white/15 ${cameraReady ? "bg-white/10" : "bg-red-500/25"}`}>
+                <Camera className={`h-3.5 w-3.5 ${cameraReady ? "text-emerald-300" : "text-red-200"}`} />
+                <span className="text-[11px] text-white/90">
+                  {cameraReady ? (lastPhotoTime ? `Última captura: ${lastPhotoTime}` : "Câmara ativa") : "Indisponível"}
+                </span>
+              </div>
+            )}
+            <Badge className={`text-[10px] border-0 ${photoStatus === "saved" ? "bg-emerald-500/25 text-emerald-100" : photoStatus === "capturing" ? "bg-amber-500/25 text-amber-100" : "bg-white/15 text-white"}`}>
+              {photoStatus === "saved" ? "Foto guardada" : photoStatus === "capturing" ? "A guardar..." : `${photoCount} foto(s)`}
+            </Badge>
+            {!isFieldwork && draftStatus !== "idle" && (
+              <Badge className="text-[10px] border-0 bg-white/15 text-white/90 gap-1 hidden sm:inline-flex">
+                <Save className="h-3 w-3" />
+                {draftStatus === "saving" ? "A gravar..." : "Rascunho guardado"}
+              </Badge>
+            )}
+            <div className="hidden sm:flex items-center bg-white/10 rounded-lg border border-white/15 p-0.5">
+              <button
+                type="button"
+                title="Diminuir letra"
+                onClick={() => setFontScale((prev) => (prev === "xlarge" ? "large" : "normal"))}
+                className="px-2 py-0.5 text-[11px] font-semibold text-white/90 hover:bg-white/15 rounded"
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                title="Aumentar letra"
+                onClick={() => setFontScale((prev) => (prev === "normal" ? "large" : "xlarge"))}
+                className="px-2 py-0.5 text-[11px] font-semibold text-white/90 hover:bg-white/15 rounded"
+              >
+                A+
+              </button>
+            </div>
+            <button
+              type="button"
+              title={isFullscreen ? "Sair de ecrã inteiro" : "Ecrã inteiro"}
+              onClick={toggleFullscreen}
+              className="hidden sm:inline-flex items-center justify-center h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-white"
+            >
+              {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            </button>
+            {tabSwitches > 0 && !isFieldwork && (
+              <Badge variant="destructive" className="text-[10px]">
+                Saídas: {tabSwitches}/{maxTabSwitches}
+              </Badge>
+            )}
+            <div className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 border ${timeLeft < 300 ? "bg-red-500/25 border-red-300/40 text-red-100 animate-pulse" : "bg-white/15 border-white/20 text-white"}`}>
+              <Clock className="h-4 w-4" />
+              <span className="font-mono text-sm font-bold">{formatTime(timeLeft)}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Barra de progresso */}
+        <div className="bg-card/95 text-card-foreground border-b border-border px-4 sm:px-6 py-2.5">
+          <div className="max-w-6xl mx-auto space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>
+                {isFieldwork
+                  ? "Submissão de Trabalho de Campo"
+                  : `Questão ${currentQ + 1} de ${questions.length} · ${answeredCount} respondida(s)`}
+              </span>
+              <span className="font-semibold text-foreground">{progressPercent}% concluído</span>
+            </div>
+            <Progress value={progressPercent} className="h-2" />
+          </div>
+        </div>
+      </header>
+
+      {/* Conteúdo principal */}
+      <main className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8">
+        <div className={`grid grid-cols-1 ${isFieldwork ? "" : "lg:grid-cols-12"} gap-6 items-start`}>
+          {/* Coluna da questão / submissão */}
+          <div className={isFieldwork ? "max-w-3xl mx-auto w-full" : "lg:col-span-8 space-y-5"}>
+            {isFieldwork ? (
+              <Card className="shadow-elevated border border-border bg-card rounded-2xl">
+                <CardContent className="p-6 space-y-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                      <Upload className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-heading font-semibold">Submissão do Trabalho de Campo</h3>
+                      <p className="text-xs text-muted-foreground">Envia o teu ficheiro PDF para avaliação docente.</p>
+                    </div>
+                  </div>
+                  {assessmentDocuments.length > 0 && (
+                    <div className="rounded-xl border border-border bg-muted/40 p-3.5 space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-foreground uppercase tracking-wider">
+                        <FileText className="h-4 w-4 text-primary" /> Enunciados e Documentos
+                      </div>
+                      {assessmentDocuments.map((doc: any) => (
+                        <a key={doc.id} href={doc.file_url} target="_blank" rel="noreferrer" className="flex items-center gap-2 text-sm text-primary hover:underline underline-offset-2">
+                          <FileText className="h-4 w-4" /> {doc.file_name}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                  <div className="space-y-2">
+                    <Label htmlFor="fieldwork-file" className="text-sm font-medium">PDF do trabalho</Label>
+                    <Input
+                      id="fieldwork-file"
+                      type="file"
+                      accept="application/pdf"
+                      onClick={() => {
+                        isFilePickerOpenRef.current = true;
+                      }}
+                      onChange={(e) => {
+                        isFilePickerOpenRef.current = false;
+                        setSubmissionFile(e.target.files?.[0] || null);
+                      }}
+                    />
+                    {submissionFile && <p className="text-xs text-muted-foreground">Selecionado: {submissionFile.name}</p>}
+                    {submissionMessage && <p className={`text-xs ${submissionMessage.includes("sucesso") ? "text-emerald-600 dark:text-emerald-400" : submissionMessage.includes("obrigatório") ? "text-destructive" : "text-muted-foreground"}`}>{submissionMessage}</p>}
+                  </div>
+                </CardContent>
+              </Card>
+            ) : q ? (
+              <Card className="shadow-elevated border border-border bg-card rounded-2xl">
+                <CardContent className="p-6 sm:p-7 space-y-5">
+                  <div className="flex items-start justify-between gap-3 pb-4 border-b border-border">
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+                        Questão {currentQ + 1} de {questions.length}
+                      </span>
+                      <h3 className={`${questionTextClass} font-heading font-semibold text-foreground leading-snug`}>
+                        {getQuestionText(q)}
+                      </h3>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={flaggedIds.includes(q.id) ? "default" : "outline"}
+                        onClick={() => toggleFlagQuestion(q.id)}
+                        className={`h-7 px-2 text-[10px] gap-1 ${
+                          flaggedIds.includes(q.id)
+                            ? "bg-amber-500 hover:bg-amber-600 text-white border-amber-500"
+                            : "text-muted-foreground"
+                        }`}
+                      >
+                        <Flag className="h-3 w-3" />
+                        {flaggedIds.includes(q.id) ? "Para rever" : "Rever"}
+                      </Button>
+                      <Badge variant="secondary" className="text-[10px]">
+                        {isOpenEndedQuestion(q) ? "Pergunta Aberta" : "Múltipla Escolha"}
+                      </Badge>
+                      <Badge variant="outline" className="text-[10px] font-semibold">
+                        {getQuestionPoints(q)} pt
+                      </Badge>
+                    </div>
+                  </div>
+
+                  {/* Exibição de imagem associada à questão caso exista */}
+                  {(q.image_url || q.image || q.media_url || q.photo_url || q.attachment_url) && (
+                    <div className="rounded-xl overflow-hidden border border-border bg-muted/30 flex justify-center p-2">
+                      <img
+                        src={q.image_url || q.image || q.media_url || q.photo_url || q.attachment_url}
+                        alt="Imagem da questão"
+                        className="max-h-80 object-contain rounded-lg shadow-sm"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).style.display = "none";
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {isOpenEndedQuestion(q) ? (
+                    <div className="space-y-2.5">
+                      <Label htmlFor={`open-answer-${q.id}`} className="text-xs text-muted-foreground flex items-center gap-1.5">
+                        <AlignLeft className="h-3.5 w-3.5 text-primary" />
+                        Escreve a tua resposta com clareza no campo abaixo:
+                      </Label>
+                      <Textarea
+                        id={`open-answer-${q.id}`}
+                        rows={7}
+                        style={{ userSelect: "text" }}
+                        className={`select-text ${optionTextClass} leading-relaxed rounded-xl border-border bg-background focus-visible:ring-primary`}
+                        placeholder="Escreve a tua resposta detalhada aqui..."
+                        value={answers[q.id] || ""}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setAnswers((prev) => ({ ...prev, [q.id]: val }));
+                          scheduleOpenAnswerSave(q.id, val);
+                        }}
+                        onBlur={() => {
+                          if (answers[q.id]?.trim()) {
+                            persistSingleAnswer(q.id, answers[q.id], true);
+                            capturePhoto("resposta à pergunta aberta");
+                          }
+                        }}
+                      />
+                      <p className="text-[11px] text-muted-foreground text-right">
+                        {(answers[q.id] || "").length} caracteres
+                      </p>
+                    </div>
+                  ) : (
+                    <RadioGroup value={answers[q.id] || ""} onValueChange={v => {
+                      setAnswers(prev => ({ ...prev, [q.id]: v }));
+                      persistSingleAnswer(q.id, v, false);
+                      capturePhoto("resposta à pergunta");
+                    }}>
+                      <div className="space-y-3">
+                        {q.question_options?.map((opt: any) => {
+                          const isSelected = answers[q.id] === opt.id;
+                          return (
+                            <div
+                              key={opt.id}
+                              className={`flex items-center space-x-3 p-3.5 rounded-xl border cursor-pointer transition-all ${
+                                isSelected
+                                  ? "border-primary bg-primary/10 ring-1 ring-primary/25 shadow-card"
+                                  : "border-border bg-card hover:bg-muted/50 hover:border-primary/40"
+                              }`}
+                            >
+                              <RadioGroupItem value={opt.id} id={opt.id} />
+                              <Label htmlFor={opt.id} className={`cursor-pointer flex-1 ${optionTextClass} leading-relaxed`}>
+                                {getOptionText(opt)}
+                              </Label>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </RadioGroup>
+                  )}
+                </CardContent>
+              </Card>
+            ) : (
+              <Card className="border border-border bg-card rounded-2xl">
+                <CardContent className="p-8 text-center text-muted-foreground">Nenhuma questão encontrada.</CardContent>
+              </Card>
+            )}
+
+            {/* Barra de navegação inferior */}
+            <div className="flex items-center justify-between gap-3 pt-1">
+              {isFieldwork ? (
+                <div className="w-full flex justify-end">
+                  <Button onClick={handleSubmit} className="gap-2 gradient-primary text-white px-6" disabled={submittingDocument}>
+                    <Send className="h-4 w-4" /> {submittingDocument ? "A enviar..." : "Submeter PDF"}
+                  </Button>
                 </div>
               ) : (
-                <RadioGroup value={answers[q.id] || ""} onValueChange={v => {
-                  setAnswers(prev => ({ ...prev, [q.id]: v }));
-                  capturePhoto("resposta à pergunta");
-                }}>
-                  <div className="space-y-3">
-                    {q.question_options?.map((opt: any) => (
-                      <div key={opt.id} className={`flex items-center space-x-3 p-3 rounded-lg border cursor-pointer transition-colors ${answers[q.id] === opt.id ? "border-primary bg-primary/5" : "hover:bg-muted/50"}`}>
-                        <RadioGroupItem value={opt.id} id={opt.id} />
-                        <Label htmlFor={opt.id} className="cursor-pointer flex-1">{getOptionText(opt)}</Label>
+                <>
+                  <Button variant="outline" onClick={() => setCurrentQ(Math.max(0, currentQ - 1))} disabled={currentQ === 0}>
+                    ← Anterior
+                  </Button>
+                  {currentQ === questions.length - 1 ? (
+                    <Button onClick={() => setConfirmSubmitOpen(true)} className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-6 shadow-card">
+                      <Send className="h-4 w-4" /> Submeter Avaliação
+                    </Button>
+                  ) : (
+                    <Button className="gradient-primary text-white px-6" onClick={() => setCurrentQ(Math.min(questions.length - 1, currentQ + 1))}>
+                      Seguinte →
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Painel lateral de navegação de questões e supervisão por câmara */}
+          {!isFieldwork && (
+            <aside className="lg:col-span-4 space-y-5 lg:sticky lg:top-32">
+              {questions.length > 0 && (
+                <Card className="border border-border bg-card shadow-card rounded-2xl">
+                  <CardContent className="p-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-heading font-bold uppercase tracking-wider text-muted-foreground">
+                        Mapa de Questões
+                      </h4>
+                      <span className="text-xs font-medium text-foreground">
+                        {answeredCount}/{questions.length}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 sm:grid-cols-6 lg:grid-cols-5 gap-2">
+                      {questions.map((qItem, i) => {
+                        const isAnswered = typeof answers[qItem.id] === "string" && answers[qItem.id].trim() !== "";
+                        const isCurrent = i === currentQ;
+                        const isFlagged = flaggedIds.includes(qItem.id);
+                        return (
+                          <button
+                            key={qItem.id || i}
+                            type="button"
+                            onClick={() => setCurrentQ(i)}
+                            className={`relative h-9 rounded-xl text-xs font-semibold transition-all border ${
+                              isCurrent
+                                ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                                : isAnswered
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25"
+                                : "bg-muted/50 text-muted-foreground border-border hover:bg-muted"
+                            } ${isFlagged ? "ring-2 ring-amber-400/80" : ""}`}
+                          >
+                            {i + 1}
+                            {isFlagged && (
+                              <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-amber-500 border border-card" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t border-border flex-wrap gap-1.5">
+                      <span>● Atual</span>
+                      <span className="text-emerald-600 dark:text-emerald-400">● Respondida</span>
+                      <span className="text-amber-600 dark:text-amber-400">● Rever</span>
+                    </div>
+                    {answeredCount > 0 && currentQ < questions.length - 1 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full text-xs gap-1.5"
+                        onClick={() => setConfirmSubmitOpen(true)}
+                      >
+                        <Send className="h-3.5 w-3.5" /> Rever e Submeter
+                      </Button>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+
+              {webcamActive && (
+                <Card className="border border-border bg-card shadow-card rounded-2xl overflow-hidden">
+                  <CardContent className="p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-heading font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                        <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
+                        Supervisão Ativa
+                      </span>
+                      {faceMatchScore !== null && (
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] ${
+                            faceMatchStatus === "matched"
+                              ? "border-emerald-500/40 text-emerald-600 dark:text-emerald-400"
+                              : faceMatchStatus === "warning"
+                              ? "border-amber-500/40 text-amber-600 dark:text-amber-400"
+                              : "border-destructive/40 text-destructive"
+                          }`}
+                        >
+                          {faceMatchScore}% Match
+                        </Badge>
+                      )}
+                    </div>
+
+                    <div className={`relative aspect-[4/3] w-full rounded-xl overflow-hidden bg-slate-950 border-2 transition-colors ${motionLevel > 35 ? "border-amber-400" : "border-emerald-500/70"}`}>
+                      <video ref={setVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
+                      <div className="absolute bottom-2 inset-x-2 flex items-center justify-between gap-2 bg-black/70 backdrop-blur-sm rounded-lg px-2.5 py-1 text-[10px] text-white">
+                        <span className={motionLevel > 35 ? "text-amber-300" : "text-slate-200"}>{motionText}</span>
+                        <span className="text-emerald-300 font-mono">{photoCount} foto(s)</span>
                       </div>
+                    </div>
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={photoStatus === "capturing"}
+                      onClick={() => capturePhoto("captura manual do estudante", true)}
+                      className="w-full h-8 text-xs gap-1.5"
+                    >
+                      {photoStatus === "capturing" ? (
+                        <><Camera className="h-3.5 w-3.5 animate-pulse" /> A capturar...</>
+                      ) : photoStatus === "saved" ? (
+                        <><CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> Foto registada</>
+                      ) : (
+                        <><Camera className="h-3.5 w-3.5" /> Tirar Foto Agora</>
+                      )}
+                    </Button>
+                  </CardContent>
+                </Card>
+              )}
+            </aside>
+          )}
+        </div>
+      </main>
+
+      {/* Diálogo de Confirmação antes de Submeter */}
+      <AlertDialog open={confirmSubmitOpen} onOpenChange={setConfirmSubmitOpen}>
+        <AlertDialogContent className="rounded-2xl border border-border bg-card">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="font-heading">Confirmar Submissão da Avaliação</AlertDialogTitle>
+            <AlertDialogDescription className="text-sm text-muted-foreground">
+              Respondeste a <strong className="text-foreground">{checklist.answeredCount} de {checklist.total}</strong> questões.
+              Após a submissão não poderás alterar as respostas.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          {(checklist.unansweredCount > 0 || checklist.flaggedNumbers.length > 0) && (
+            <div className="space-y-3 text-xs">
+              {checklist.unansweredCount > 0 && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+                  <p className="font-semibold text-amber-800 dark:text-amber-300">
+                    Questões por responder ({checklist.unansweredCount}):
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {checklist.unansweredNumbers.map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => {
+                          setCurrentQ(num - 1);
+                          setConfirmSubmitOpen(false);
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-background border border-amber-500/30 font-semibold text-foreground hover:bg-muted"
+                      >
+                        Q{num}
+                      </button>
                     ))}
                   </div>
-                </RadioGroup>
+                </div>
               )}
-            </CardContent>
-          </Card>
-        ) : (
-          <Card><CardContent className="p-8 text-center text-muted-foreground">Nenhuma questão encontrada.</CardContent></Card>
-        )}
 
-        <div className="flex items-center justify-between mt-6">
-          {isFieldwork ? (
-            <div className="w-full flex justify-end">
-              <Button onClick={handleSubmit} className="gap-2" disabled={submittingDocument}>
-                <Send className="h-4 w-4" /> {submittingDocument ? "A enviar..." : "Submeter PDF"}
-              </Button>
-            </div>
-          ) : (
-            <>
-              <Button variant="outline" onClick={() => setCurrentQ(Math.max(0, currentQ - 1))} disabled={currentQ === 0}>
-                ← Anterior
-              </Button>
-              <div className="flex gap-1 flex-wrap justify-center">
-                {questions.map((_, i) => (
-                  <button key={i} onClick={() => setCurrentQ(i)}
-                    className={`h-8 w-8 rounded text-xs font-medium transition-colors ${i === currentQ ? "bg-primary text-primary-foreground" : answers[questions[i]?.id] ? "bg-green-100 text-green-700" : "bg-muted text-muted-foreground"}`}>
-                    {i + 1}
-                  </button>
-                ))}
-              </div>
-              {currentQ === questions.length - 1 ? (
-                <Button onClick={handleSubmit} className="gap-2">
-                  <Send className="h-4 w-4" /> Submeter
-                </Button>
-              ) : (
-                <Button onClick={() => setCurrentQ(Math.min(questions.length - 1, currentQ + 1))}>
-                  Seguinte →
-                </Button>
+              {checklist.flaggedNumbers.length > 0 && (
+                <div className="rounded-xl border border-primary/25 bg-primary/10 p-3 space-y-2">
+                  <p className="font-semibold text-foreground">
+                    Marcadas para revisão ({checklist.flaggedNumbers.length}):
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {checklist.flaggedNumbers.map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => {
+                          setCurrentQ(num - 1);
+                          setConfirmSubmitOpen(false);
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-background border border-primary/30 font-semibold text-foreground hover:bg-muted"
+                      >
+                        Q{num}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
-            </>
+            </div>
           )}
-        </div>
-      </div>
+
+          <AlertDialogFooter>
+            <AlertDialogCancel>Continuar a Rever</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              onClick={() => {
+                setConfirmSubmitOpen(false);
+                handleSubmit();
+              }}
+            >
+              Confirmar e Submeter
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

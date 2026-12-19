@@ -1,9 +1,15 @@
+import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Trash2, CheckCircle2, AlignLeft, ListChecks } from "lucide-react";
+import { Plus, Trash2, CheckCircle2, AlignLeft, ListChecks, BookOpen, BookmarkPlus } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { useToast } from "@/hooks/use-toast";
+import { useQueryClient } from "@tanstack/react-query";
+import { QuestionBankDialog } from "./QuestionBankDialog";
 
 export type QuestionTypeOption = "multiple_choice" | "short_answer";
 
@@ -37,13 +43,50 @@ interface QuestionBuilderListProps {
   questions: DraftQuestion[];
   onChange: (next: DraftQuestion[]) => void;
   defaultPoints?: number;
+  subjectId?: string;
 }
 
 export function QuestionBuilderList({
   questions,
   onChange,
   defaultPoints = 1,
+  subjectId,
 }: QuestionBuilderListProps) {
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [bankOpen, setBankOpen] = useState(false);
+  const [savingIndex, setSavingIndex] = useState<number | null>(null);
+
+  const handleSaveToBank = async (q: DraftQuestion, qIndex: number) => {
+    if (!q.title.trim()) {
+      toast({ title: "Enunciado vazio", description: "Preenche o enunciado antes de guardar no banco.", variant: "destructive" });
+      return;
+    }
+    setSavingIndex(qIndex);
+    try {
+      const { error } = await (supabase as any).from("question_bank").insert({
+        owner_id: user?.id || null,
+        subject_id: subjectId || null,
+        title: q.title.trim(),
+        question_type: q.questionType,
+        points: q.points || defaultPoints,
+        options: q.questionType === "short_answer" ? [] : q.options.filter((o) => o.text.trim() !== ""),
+      });
+      if (error) throw error;
+      qc.invalidateQueries({ queryKey: ["question-bank"] });
+      toast({ title: "Questão guardada no banco!", description: "Podes reutilizá-la noutros testes e exames." });
+    } catch (err: any) {
+      toast({ title: "Erro ao guardar no banco", description: err?.message || "Tenta novamente.", variant: "destructive" });
+    } finally {
+      setSavingIndex(null);
+    }
+  };
+
+  const handleImportFromBank = (imported: DraftQuestion[]) => {
+    const hasOnlyBlank = questions.length === 1 && !questions[0].title.trim();
+    onChange(hasOnlyBlank ? imported : [...questions, ...imported]);
+  };
   const addQuestion = () => {
     onChange([...questions, createEmptyDraftQuestion(defaultPoints)]);
   };
@@ -85,11 +128,16 @@ export function QuestionBuilderList({
 
   return (
     <div className="border-t pt-4">
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <Label className="text-base font-semibold">Perguntas ({questions.length})</Label>
-        <Button type="button" variant="outline" size="sm" onClick={addQuestion} className="gap-1">
-          <Plus className="h-3 w-3" /> Adicionar Pergunta
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="secondary" size="sm" onClick={() => setBankOpen(true)} className="gap-1.5">
+            <BookOpen className="h-3.5 w-3.5" /> Importar do Banco
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={addQuestion} className="gap-1">
+            <Plus className="h-3 w-3" /> Adicionar Pergunta
+          </Button>
+        </div>
       </div>
       <div className="space-y-4">
         {questions.map((q, qIndex) => (
@@ -120,6 +168,17 @@ export function QuestionBuilderList({
                       </SelectItem>
                     </SelectContent>
                   </Select>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={savingIndex === qIndex}
+                    onClick={() => handleSaveToBank(q, qIndex)}
+                    className="h-7 px-2 text-[11px] gap-1 text-primary"
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5" />
+                    {savingIndex === qIndex ? "A guardar..." : "Guardar no Banco"}
+                  </Button>
                   {questions.length > 1 && (
                     <Button
                       type="button"
@@ -193,6 +252,13 @@ export function QuestionBuilderList({
           </Card>
         ))}
       </div>
+
+      <QuestionBankDialog
+        open={bankOpen}
+        onOpenChange={setBankOpen}
+        subjectId={subjectId}
+        onImportQuestions={handleImportFromBank}
+      />
     </div>
   );
 }

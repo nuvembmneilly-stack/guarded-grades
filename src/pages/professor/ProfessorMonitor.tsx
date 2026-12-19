@@ -14,7 +14,8 @@ import {
   Sparkles, 
   CheckCircle2, 
   ExternalLink,
-  Trash2
+  Trash2,
+  RotateCcw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
@@ -23,6 +24,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, useEffect } from "react";
 import { ExamProctoringReportModal } from "@/components/exam/ExamProctoringReportModal";
 import { useToast } from "@/hooks/use-toast";
+import { authorizeStudentRetake } from "@/lib/assessmentRetakeService";
 
 export default function ProfessorMonitor() {
   const { user, roles } = useAuth();
@@ -33,6 +35,37 @@ export default function ProfessorMonitor() {
     studentName: string;
     testTitle: string;
   } | null>(null);
+  const [retakingKey, setRetakingKey] = useState<string | null>(null);
+
+  const handleQuickRetake = async (
+    studentId: string,
+    testId: string,
+    studentName: string,
+    testTitle: string
+  ) => {
+    const key = `${testId}_${studentId}`;
+    setRetakingKey(key);
+    try {
+      await authorizeStudentRetake({
+        studentId,
+        testId,
+        reason: "Repetição autorizada diretamente no monitor de exames",
+      });
+      toast({
+        title: "Repetição autorizada",
+        description: `${studentName} já pode repetir "${testTitle}".`,
+      });
+      refetch();
+    } catch (err: any) {
+      toast({
+        title: "Erro ao mandar repetir",
+        description: err?.message || "Não foi possível autorizar a repetição.",
+        variant: "destructive",
+      });
+    } finally {
+      setRetakingKey((curr) => (curr === key ? null : curr));
+    }
+  };
 
   const { data: activeExams = [], isLoading, refetch } = useQuery({
     queryKey: ["prof-monitor", user?.id, roles.includes("admin")],
@@ -374,11 +407,13 @@ export default function ProfessorMonitor() {
                           <Badge
                             variant={
                               s.status === "terminated" || s.verdict === "invalidated" ? "destructive" :
-                              s.status === "completed" || s.verdict === "approved" ? "outline" : "secondary"
+                              s.status === "completed" || s.verdict === "approved" ? "outline" :
+                              s.status === "retake_authorized" ? "default" : "secondary"
                             }
                             className="text-[9px]"
                           >
                             {s.status === "in_progress" ? "Em progresso" :
+                             s.status === "retake_authorized" ? "Repetição Autorizada" :
                              s.status === "completed" ? "Concluído" : "Encerrado"}
                           </Badge>
                           {s.verdict && (
@@ -443,21 +478,33 @@ export default function ProfessorMonitor() {
                       </div>
                     )}
 
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="w-full text-xs font-semibold mt-2 gap-1.5 border-slate-300 hover:bg-slate-100"
-                      onClick={() =>
-                        setSelectedStudentReport({
-                          studentId: s.studentId,
-                          testId: exam.id,
-                          studentName: s.name,
-                          testTitle: exam.title,
-                        })
-                      }
-                    >
-                      Consultar Relatório (Análise Humana)
-                    </Button>
+                    <div className="flex flex-col gap-1.5 mt-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="w-full text-xs font-semibold gap-1.5 border-slate-300 hover:bg-slate-100"
+                        onClick={() =>
+                          setSelectedStudentReport({
+                            studentId: s.studentId,
+                            testId: exam.id,
+                            studentName: s.name,
+                            testTitle: exam.title,
+                          })
+                        }
+                      >
+                        Consultar Relatório (Análise Humana)
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={retakingKey === `${exam.id}_${s.studentId}`}
+                        className="w-full text-xs font-semibold gap-1.5"
+                        onClick={() => handleQuickRetake(s.studentId, exam.id, s.name, exam.title)}
+                      >
+                        <RotateCcw className={`h-3.5 w-3.5 ${retakingKey === `${exam.id}_${s.studentId}` ? "animate-spin" : ""}`} />
+                        {retakingKey === `${exam.id}_${s.studentId}` ? "A autorizar..." : "Mandar Repetir"}
+                      </Button>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -475,6 +522,7 @@ export default function ProfessorMonitor() {
           testId={selectedStudentReport.testId}
           studentName={selectedStudentReport.studentName}
           testTitle={selectedStudentReport.testTitle}
+          onRetakeAuthorized={() => refetch()}
         />
       )}
     </DashboardLayout>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -53,6 +53,7 @@ import {
   AttendanceStatus,
   resolveEffectiveAttendancePolicy,
 } from "@/lib/attendanceGrading";
+import { parseVideoconferenceCsv } from "@/lib/attendanceCsvParser";
 import { formatMaputoDate, formatMaputoTime } from "@/lib/dateTimeMaputo";
 import { toast } from "sonner";
 
@@ -81,6 +82,50 @@ export function SessionAttendanceDialog({
   // CSV Import state
   const [csvText, setCsvText] = useState("");
   const [importingCsv, setImportingCsv] = useState(false);
+
+  const csvPreview = useMemo(() => {
+    if (!csvText.trim() || !session) return null;
+    try {
+      return {
+        data: parseVideoconferenceCsv({
+          csvText,
+          students,
+          sessionStartsAt: session.starts_at,
+          sessionDurationMinutes: session.duration_minutes || 60,
+        }),
+        error: null as string | null,
+      };
+    } catch (err: any) {
+      return {
+        data: null,
+        error: err?.message || "Formato CSV inválido.",
+      };
+    }
+  }, [csvText, students, session]);
+
+  const handleDownloadCsvTemplate = () => {
+    const sampleRows = [
+      ["Nome", "Email", "Duracao_Min", "Entrada"],
+      ...students.slice(0, 5).map((st) => [
+        `"${(st.full_name || "").replace(/"/g, '""')}"`,
+        `"${(st.email || "").replace(/"/g, '""')}"`,
+        String(session?.duration_minutes || 60),
+        session?.starts_at || new Date().toISOString(),
+      ]),
+    ];
+    if (sampleRows.length === 1) {
+      sampleRows.push(["Estudante Exemplo", "estudante@uni.ac.mz", "60", new Date().toISOString()]);
+    }
+    const blob = new Blob(["\uFEFF" + sampleRows.map((r) => r.join(",")).join("\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `modelo-presencas-${session?.title?.replace(/\s+/g, "_") || "aula"}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   // Assign alternative form state
   const [assignForm, setAssignForm] = useState({
@@ -383,34 +428,80 @@ export function SessionAttendanceDialog({
               {/* Importação CSV de Meet / Zoom / Teams */}
               <Card className="bg-muted/30">
                 <CardContent className="p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label className="text-xs font-semibold flex items-center gap-1.5">
                       <FileSpreadsheet className="h-4 w-4 text-primary" />
                       Importar Relatório de Participação (CSV Meet / Zoom / Teams)
                     </Label>
-                    <Input
-                      type="file"
-                      accept=".csv,.txt"
-                      className="max-w-[230px] h-7 text-[11px]"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        setCsvText(await file.text());
-                      }}
-                    />
+                    <div className="flex items-center gap-2">
+                      <Button type="button" size="sm" variant="ghost" className="h-7 text-[11px] gap-1" onClick={handleDownloadCsvTemplate}>
+                        <Download className="h-3 w-3" /> Modelo CSV
+                      </Button>
+                      <Input
+                        type="file"
+                        accept=".csv,.tsv,.txt"
+                        className="max-w-[215px] h-7 text-[11px]"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setCsvText(await file.text());
+                        }}
+                      />
+                    </div>
                   </div>
                   <Textarea
                     rows={2}
                     value={csvText}
                     onChange={(e) => setCsvText(e.target.value)}
-                    placeholder="Cole aqui o CSV (colunas: nome, email, duracao, entrada) ou selecione o ficheiro acima..."
+                    placeholder="Cole aqui o CSV (colunas: nome, email, duracao, entrada) ou selecione o ficheiro exportado do Meet/Zoom..."
                     className="text-xs font-mono"
                   />
+                  {csvPreview?.error && (
+                    <p className="text-[11px] text-destructive">{csvPreview.error}</p>
+                  )}
+                  {csvPreview?.data && (
+                    <div className="rounded-lg border bg-background/80 p-2.5 space-y-2 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-foreground">
+                          Pré-visualização: {csvPreview.data.matched.length} correspondido(s) de {csvPreview.data.totalRows} linha(s)
+                        </span>
+                        {csvPreview.data.unmatchedNames.length > 0 && (
+                          <span className="text-amber-600">
+                            {csvPreview.data.unmatchedNames.length} não encontrado(s): {csvPreview.data.unmatchedNames.slice(0, 3).join(", ")}
+                            {csvPreview.data.unmatchedNames.length > 3 ? "..." : ""}
+                          </span>
+                        )}
+                      </div>
+                      {csvPreview.data.matched.length > 0 && (
+                        <div className="max-h-28 overflow-y-auto space-y-1">
+                          {csvPreview.data.matched.map((m) => (
+                            <div key={m.studentId} className="flex items-center justify-between gap-2 py-0.5 border-b last:border-0">
+                              <span className="truncate font-medium">{m.studentName}</span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-muted-foreground">{m.durationMinutes} min</span>
+                                <Badge variant="outline" className={`text-[9px] ${ATTENDANCE_STATUS_META[m.derivedStatus]?.badgeClass}`}>
+                                  {ATTENDANCE_STATUS_META[m.derivedStatus]?.label}
+                                </Badge>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {csvText.trim() && (
-                    <div className="flex justify-end">
-                      <Button size="sm" onClick={handleImportCsv} disabled={importingCsv} className="h-7 text-xs">
+                    <div className="flex justify-end gap-2">
+                      <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setCsvText("")}>
+                        Limpar
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={handleImportCsv}
+                        disabled={importingCsv || !csvPreview?.data?.matched.length}
+                        className="h-7 text-xs"
+                      >
                         {importingCsv && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
-                        Processar e Confirmar Presenças
+                        Processar e Confirmar ({csvPreview?.data?.matched.length || 0})
                       </Button>
                     </div>
                   )}

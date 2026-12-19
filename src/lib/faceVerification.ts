@@ -1,6 +1,13 @@
-// @ts-ignore
-import * as faceapi from "@vladmandic/face-api/dist/face-api.esm.js";
-import type { FaceLandmarks68, Box } from "@vladmandic/face-api";
+import type * as faceapiTypes from "@vladmandic/face-api";
+
+let faceApiModulePromise: Promise<typeof faceapiTypes> | null = null;
+async function getFaceApi(): Promise<any> {
+  if (!faceApiModulePromise) {
+    // Carregamento sob demanda para reduzir o tamanho do bundle inicial da aplicação
+    faceApiModulePromise = import("@vladmandic/face-api/dist/face-api.esm.js") as unknown as Promise<typeof faceapiTypes>;
+  }
+  return faceApiModulePromise;
+}
 
 export interface FaceComparisonResult {
   score: number | null; // 0 a 100, ou null se não houver foto de referência / rosto
@@ -86,7 +93,7 @@ function createFaceApiCanvasElement(): HTMLCanvasElement {
   return canvas;
 }
 
-function ensureSafeFaceApiFetch(): void {
+function ensureSafeFaceApiFetch(faceapi: any): void {
   const safeFetch =
     typeof globalThis.fetch === "function"
       ? (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -203,8 +210,9 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   });
 }
 
-async function ensureTfBackendReady(): Promise<void> {
-  const tf = (faceapi as any).tf;
+async function ensureTfBackendReady(faceapi?: any): Promise<void> {
+  const api = faceapi || (await getFaceApi());
+  const tf = api.tf;
   if (!tf) return;
   try {
     await withTimeout(tf.ready(), 4000, "Timeout ao inicializar backend TensorFlow");
@@ -219,14 +227,14 @@ async function ensureTfBackendReady(): Promise<void> {
   }
 }
 
-async function loadNetworksSequentially(baseUri: string): Promise<void> {
+async function loadNetworksSequentially(baseUri: string, faceapi: any): Promise<void> {
   const requiredNets = [
     { name: "ssdMobilenetv1", net: faceapi.nets.ssdMobilenetv1 },
     { name: "faceLandmark68Net", net: faceapi.nets.faceLandmark68Net },
     { name: "faceRecognitionNet", net: faceapi.nets.faceRecognitionNet },
   ];
 
-  await ensureTfBackendReady();
+  await ensureTfBackendReady(faceapi);
 
   for (const item of requiredNets) {
     if (item.net?.isLoaded) continue;
@@ -250,14 +258,15 @@ export async function loadFaceApiModels(modelsUri: string = "/models"): Promise<
   if (modelsLoadingPromise) return modelsLoadingPromise;
 
   modelsLoadingPromise = (async () => {
-    ensureSafeFaceApiFetch();
+    const faceapi = await getFaceApi();
+    ensureSafeFaceApiFetch(faceapi);
     const candidateUris = buildCandidateModelUris(modelsUri);
     const errors: string[] = [];
 
     for (const uri of candidateUris) {
       try {
         await verifyManifestReachable(uri);
-        await loadNetworksSequentially(uri);
+        await loadNetworksSequentially(uri, faceapi);
         modelsLoaded = true;
         lastModelsError = null;
         return;
@@ -479,8 +488,8 @@ export function checkImageQuality(
  */
 function validateLandmarkAndOcclusionIntegrity(
   source: HTMLImageElement | HTMLCanvasElement,
-  landmarks: faceapi.FaceLandmarks68,
-  box: faceapi.Box
+  landmarks: faceapiTypes.FaceLandmarks68,
+  box: faceapiTypes.Box
 ): { valid: boolean; reason?: string } {
   const points = landmarks.positions;
   if (!points || points.length !== 68) {
@@ -678,11 +687,12 @@ function prepareNormalizedCanvas(
 async function extractNeuralFaceDescriptor(
   input: HTMLImageElement | HTMLCanvasElement
 ): Promise<{
-  detection: faceapi.WithFaceDescriptor<faceapi.WithFaceLandmarks<{ detection: faceapi.FaceDetection }>>;
+  detection: faceapiTypes.WithFaceDescriptor<faceapiTypes.WithFaceLandmarks<{ detection: faceapiTypes.FaceDetection }>>;
   reason?: string;
 } | null> {
   await loadFaceApiModels();
-  await ensureTfBackendReady();
+  const faceapi = await getFaceApi();
+  await ensureTfBackendReady(faceapi);
 
   const normalizedInput = prepareNormalizedCanvas(input, 512);
 
@@ -765,6 +775,7 @@ export async function detectFaceCountAndGeometry(
 ): Promise<FaceDetectionSummary> {
   try {
     await loadFaceApiModels();
+    const faceapi = await getFaceApi();
     const detections = await faceapi.detectAllFaces(
       source,
       new faceapi.SsdMobilenetv1Options({ minConfidence: 0.50 })
@@ -853,6 +864,7 @@ export async function compareFaces(
     }
 
     // Distância euclidiana real entre descritores de 128 dimensões
+    const faceapi = await getFaceApi();
     const distance = faceapi.euclideanDistance(
       refExtracted.detection.descriptor,
       capturedExtracted.detection.descriptor
@@ -1166,6 +1178,7 @@ export async function verifyStudentFaceLogin(
       let computedDist: number | null = null;
       if (refExtracted?.detection?.descriptor && capturedExtracted?.detection?.descriptor) {
         try {
+          const faceapi = await getFaceApi();
           computedDist = faceapi.euclideanDistance(
             refExtracted.detection.descriptor,
             capturedExtracted.detection.descriptor
@@ -1198,6 +1211,7 @@ export async function verifyStudentFaceLogin(
     const refDesc = refExtracted.detection.descriptor;
     const capturedDesc = capturedExtracted.detection.descriptor;
 
+    const faceapi = await getFaceApi();
     const distance = faceapi.euclideanDistance(refDesc, capturedDesc);
     const percentage = calculateNeuralSimilarityScore(distance);
     const tempoMs = Date.now() - startTime;

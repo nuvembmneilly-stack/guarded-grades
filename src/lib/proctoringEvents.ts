@@ -137,6 +137,173 @@ export function calculateSuspicionIndex(events: { event_type: ProctoringEventTyp
   return { score, level: "Baixo", color: "text-[#16a34a]", badgeBg: "bg-emerald-100 text-emerald-800 border-emerald-300" };
 }
 
+export interface NormalizedProctoringEvent {
+  id?: string;
+  event_type: ProctoringEventType;
+  title: string;
+  description: string;
+  timestamp: string;
+  photo_url: string | null;
+  severity: "baixo" | "medio" | "alto";
+  icon: string;
+}
+
+const NON_VIOLATION_DESCRIPTIONS = new Set([
+  "Início de sessão de avaliação supervisionada",
+]);
+
+export function parseActivityDetails(raw: unknown): Record<string, any> {
+  if (!raw) return {};
+  if (typeof raw === "object" && !Array.isArray(raw)) {
+    return raw as Record<string, any>;
+  }
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+export function isProctoringViolationLog(log: any, details?: Record<string, any>): boolean {
+  const action = typeof log?.action === "string" ? log.action : "";
+  if (!action) return false;
+  if (action !== "tab_switch" && !action.startsWith("proctoring_")) {
+    return false;
+  }
+
+  const parsedDetails = details ?? parseActivityDetails(log?.details);
+  if (typeof parsedDetails.description === "string" && NON_VIOLATION_DESCRIPTIONS.has(parsedDetails.description)) {
+    return false;
+  }
+
+  return true;
+}
+
+export function resolveProctoringEventType(
+  action: string,
+  details: Record<string, any>
+): ProctoringEventType {
+  if (action === "tab_switch") return "mudanca_separador";
+  if (action === "proctoring_rosto_desaparecido") return "rosto_desaparecido";
+  if (action === "proctoring_varios_rostos") return "varios_rostos";
+  if (action === "proctoring_pagina_abandonada") return "pagina_abandonada";
+  if (action === "proctoring_tentativa_copia") return "tentativa_copia";
+  if (action === "proctoring_tentativa_cola") return "tentativa_cola";
+  if (action === "proctoring_saida_modo_exame") return "saida_modo_exame";
+  if (action === "proctoring_sessao_anormal") return "sessao_anormal";
+
+  if (typeof details.event_type === "string" && details.event_type in PROCTORING_EVENT_TYPES) {
+    return details.event_type as ProctoringEventType;
+  }
+  return "mudanca_separador";
+}
+
+export interface FilterProctoringOptions {
+  sessionStartedAt?: string | null;
+  dedupeWindowMs?: number;
+}
+
+export function filterAndNormalizeProctoringEvents(
+  logs: any[],
+  testId: string,
+  options: FilterProctoringOptions = {}
+): {
+  events: NormalizedProctoringEvent[];
+  previousEvents: NormalizedProctoringEvent[];
+} {
+  if (!Array.isArray(logs) || !testId) {
+    return { events: [], previousEvents: [] };
+  }
+
+  const dedupeWindowMs = options.dedupeWindowMs ?? 1500;
+  const sessionStartMs = options.sessionStartedAt
+    ? new Date(options.sessionStartedAt).getTime()
+    : NaN;
+  const hasSessionBoundary = Number.isFinite(sessionStartMs);
+
+  const normalized: Array<NormalizedProctoringEvent & { timeMs: number }> = [];
+
+  for (const l of logs) {
+    const details = parseActivityDetails(l?.details);
+    if (!isProctoringViolationLog(l, details)) continue;
+    // Exigir correspondência estrita ao exame/teste selecionado
+    if (details.test_id !== testId) continue;
+
+    const timestamp = l.created_at || details.timestamp || new Date().toISOString();
+    const timeMs = new Date(timestamp).getTime();
+    if (!Number.isFinite(timeMs)) continue;
+
+    const eventType = resolveProctoringEventType(l.action || "", details);
+    const meta = PROCTORING_EVENT_TYPES[eventType] || PROCTORING_EVENT_TYPES.mudanca_separador;
+
+    normalized.push({
+      id: l.id,
+      event_type: eventType,
+      title: details.title || meta.title,
+      description: details.description || meta.description,
+      timestamp,
+      photo_url: details.photo_url || null,
+      severity: details.severity || meta.severity,
+      icon: meta.icon,
+      timeMs,
+    });
+  }
+
+  // Ordenar do mais recente para o mais antigo
+  normalized.sort((a, b) => b.timeMs - a.timeMs);
+
+  // Remover rajadas duplicadas do mesmo tipo dentro da janela de deduplicação (ex: duplo disparo tecla/evento)
+  const lastSeenByType: Record<string, number> = {};
+  const deduplicated: Array<NormalizedProctoringEvent & { timeMs: number }> = [];
+
+  for (const ev of normalized) {
+    const prevMs = lastSeenByType[ev.event_type];
+    if (prevMs !== undefined && Math.abs(prevMs - ev.timeMs) < dedupeWindowMs) {
+      continue;
+    }
+    lastSeenByType[ev.event_type] = ev.timeMs;
+    deduplicated.push(ev);
+  }
+
+  const events: NormalizedProctoringEvent[] = [];
+  const previousEvents: NormalizedProctoringEvent[] = [];
+
+  for (const { timeMs, ...ev } of deduplicated) {
+    if (hasSessionBoundary && timeMs < sessionStartMs - 5000) {
+      previousEvents.push(ev);
+    } else {
+      events.push(ev);
+    }
+  }
+
+  return { events, previousEvents };
+}
+
+/**
+ * Regista um evento neutro de início de sessão supervisionada (não constitui violação nem aumenta suspeição).
+ */
+export async function logExamSessionStarted(userId: string, testId: string) {
+  try {
+    const timestamp = new Date().toISOString();
+    await (supabase as any).from("activity_logs").insert({
+      user_id: userId,
+      action: "exam_session_started",
+      details: {
+        test_id: testId,
+        title: "Início de sessão de avaliação supervisionada",
+        timestamp,
+      },
+      created_at: timestamp,
+    });
+  } catch (err) {
+    console.warn("Erro ao registar início de sessão de exame:", err);
+  }
+}
+
 /**
  * Regista um evento de proctoring na base de dados Supabase (tabela activity_logs)
  */

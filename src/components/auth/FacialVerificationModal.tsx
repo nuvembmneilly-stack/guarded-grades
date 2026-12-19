@@ -313,7 +313,8 @@ export function FacialVerificationModal({
         alerta_intruso: isSuspicious,
         nivel_alerta: alertLevel,
         tentativa_numero: attempts,
-        historico_fotos_sessao: capturedHistory.length > 0 ? capturedHistory.slice(0, 3) : undefined,
+        // Não guardar dataURLs gigantes em JSONB na BD para manter verificacoes_identidade leve e rápida
+        total_capturas_sessao: capturedHistory.length,
       },
     };
 

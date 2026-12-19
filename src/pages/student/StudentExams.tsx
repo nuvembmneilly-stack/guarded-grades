@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageHeader } from "@/components/dashboard/StatsCard";
 import { Card, CardContent } from "@/components/ui/card";
@@ -8,13 +9,15 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
+import { getStudentAssessmentState } from "@/lib/examSessionHelpers";
 
 export default function StudentExams() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const { data: exams = [], isLoading } = useQuery({
+  const { data: exams = [], isLoading, refetch } = useQuery({
     queryKey: ["student-exams", user?.id],
+    refetchOnMount: "always",
     queryFn: async () => {
       const { data: enrollments } = await supabase.from("enrollments").select("subject_id").eq("student_id", user!.id);
       if (!enrollments?.length) return [];
@@ -26,25 +29,33 @@ export default function StudentExams() {
         .eq("test_type", "exam")
         .order("start_date", { ascending: true });
 
-      const { data: results } = await supabase
+      const { data: results } = await (supabase as any)
         .from("exam_results")
-        .select("test_id, score, max_score, status")
+        .select("test_id, score, max_score, status, retake_authorized")
         .eq("student_id", user!.id);
-      const resultMap = Object.fromEntries((results || []).map(r => [r.test_id, r]));
+      const resultMap = Object.fromEntries((results || []).map((r: any) => [r.test_id, r]));
 
       return (data || []).map((e: any) => ({ ...e, result: resultMap[e.id] || null }));
     },
     enabled: !!user,
   });
 
-  const getStatus = (e: any) => {
-    if (e.result?.status === "completed") return "Concluído";
-    if (e.result?.status === "terminated") return "Encerrado";
-    const now = new Date();
-    if (e.start_date && new Date(e.start_date) > now) return "Agendado";
-    if (e.end_date && new Date(e.end_date) < now) return "Expirado";
-    return "Disponível";
-  };
+  useEffect(() => {
+    if (!user?.id) return;
+    const channel = supabase
+      .channel(`student-exams-results-${user.id}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "exam_results", filter: `student_id=eq.${user.id}` },
+        () => {
+          refetch();
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id, refetch]);
 
   return (
     <DashboardLayout role="student">
@@ -65,7 +76,7 @@ export default function StudentExams() {
         {isLoading && <p className="text-sm text-muted-foreground">A carregar exames...</p>}
         {!isLoading && exams.length === 0 && <Card><CardContent className="p-8 text-center text-muted-foreground">Nenhum exame disponível.</CardContent></Card>}
         {exams.map((e: any) => {
-          const status = getStatus(e);
+          const state = getStudentAssessmentState(e, e.result);
           return (
             <Card key={e.id} className="hover:shadow-elevated transition-shadow">
               <CardContent className="p-5">
@@ -81,9 +92,9 @@ export default function StudentExams() {
                     <p className="text-xs text-muted-foreground">{e.subjects?.name} · {e.start_date ? new Date(e.start_date).toLocaleDateString("pt") : "Sem data"} · <Clock className="h-3 w-3 inline" /> {e.duration_minutes} min</p>
                   </div>
                   <div className="flex items-center gap-3">
-                    {e.result?.status === "completed" && <span className="text-sm font-bold text-success">{e.result.score}/{e.result.max_score}</span>}
-                    <Badge variant={status === "Agendado" ? "default" : status === "Concluído" ? "outline" : "secondary"} className="text-[10px]">{status}</Badge>
-                    {status === "Disponível" && <Button size="sm" className="gap-1 text-xs" onClick={() => navigate(`/student/exam/${e.id}`)}><ClipboardList className="h-3 w-3" /> Entrar no Exame</Button>}
+                    {state.status === "Concluído" && e.result?.max_score > 0 && <span className="text-sm font-bold text-success">{e.result.score ?? 0}/{e.result.max_score}</span>}
+                    <Badge variant={state.status === "Agendado" || state.status === "Em curso" || state.status === "Repetição Autorizada" ? "default" : state.status === "Concluído" ? "outline" : state.status === "Encerrado" ? "destructive" : "secondary"} className="text-[10px]">{state.status}</Badge>
+                    {state.canEnter && <Button size="sm" className="gap-1 text-xs" onClick={() => navigate(`/student/exam/${e.id}`)}><ClipboardList className="h-3 w-3" /> {state.isResume ? "Retomar Exame" : state.isRetakeAuthorized ? "Repetir Exame" : "Entrar no Exame"}</Button>}
                   </div>
                 </div>
               </CardContent>

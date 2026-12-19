@@ -3,11 +3,23 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageHeader } from "@/components/dashboard/StatsCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Clock, Users, Shield, Search, ClipboardList, CheckCircle2, PlayCircle, Calendar } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Clock, Users, Shield, Search, ClipboardList, CheckCircle2, PlayCircle, RotateCcw, Loader2, History } from "lucide-react";
 import { motion } from "framer-motion";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { useToast } from "@/hooks/use-toast";
+import { authorizeStudentRetake } from "@/lib/assessmentRetakeService";
+import { parseActivityDetails } from "@/lib/proctoringEvents";
 
 const fadeUp = (delay = 0) => ({
   initial: { opacity: 0, y: 20 },
@@ -17,6 +29,10 @@ const fadeUp = (delay = 0) => ({
 
 export default function AdminExams() {
   const [search, setSearch] = useState("");
+  const [selectedExam, setSelectedExam] = useState<any | null>(null);
+  const [retakingStudentId, setRetakingStudentId] = useState<string | null>(null);
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
 
   const { data: tests = [], isLoading } = useQuery({
     queryKey: ["admin-exams"],
@@ -40,6 +56,100 @@ export default function AdminExams() {
       return counts;
     },
   });
+
+  const { data: participants = [], isLoading: loadingParticipants, refetch: refetchParticipants } = useQuery({
+    queryKey: ["admin-exam-participants", selectedExam?.id],
+    queryFn: async () => {
+      if (!selectedExam?.id) return [];
+      const { data: rows } = await (supabase as any)
+        .from("exam_results")
+        .select("*")
+        .eq("test_id", selectedExam.id)
+        .order("started_at", { ascending: false });
+
+      if (!rows?.length) return [];
+      const studentIds = rows.map((r: any) => r.student_id).filter(Boolean);
+      const { data: profs } = studentIds.length
+        ? await supabase.from("profiles").select("id, full_name, email").in("id", studentIds)
+        : { data: [] };
+      const profMap = Object.fromEntries((profs || []).map((p: any) => [p.id, p]));
+
+      return rows.map((r: any) => ({
+        ...r,
+        studentName: profMap[r.student_id]?.full_name || "Estudante",
+        studentEmail: profMap[r.student_id]?.email || "—",
+      }));
+    },
+    enabled: !!selectedExam?.id,
+  });
+
+  const { data: retakeLogs = [], refetch: refetchRetakes } = useQuery({
+    queryKey: ["admin-exam-retake-logs"],
+    queryFn: async () => {
+      const { data: rows } = await (supabase as any)
+        .from("activity_logs")
+        .select("*")
+        .eq("action", "assessment_retake_authorized")
+        .order("created_at", { ascending: false })
+        .limit(150);
+      if (!rows?.length) return [];
+
+      const userIds = Array.from(
+        new Set(
+          rows
+            .flatMap((r: any) => {
+              const d = parseActivityDetails(r.details);
+              return [r.user_id, d.authorized_by];
+            })
+            .filter(Boolean)
+        )
+      ) as string[];
+      const { data: profs } = userIds.length
+        ? await supabase.from("profiles").select("id, full_name, email").in("id", userIds)
+        : { data: [] };
+      const profMap = Object.fromEntries((profs || []).map((p: any) => [p.id, p]));
+
+      return rows.map((r: any) => {
+        const d = parseActivityDetails(r.details);
+        return {
+          ...r,
+          studentName: r.user_id ? profMap[r.user_id]?.full_name || "Estudante" : "Estudante",
+          authorizedByName: d.authorized_by ? profMap[d.authorized_by]?.full_name || "Admin/Docente" : "Admin/Docente",
+          testId: d.test_id || null,
+          testTitle: d.test_title || "Avaliação",
+          previousStatus: d.previous_status || "—",
+          previousScore: d.previous_score,
+          reason: d.reason || "Repetição autorizada",
+        };
+      });
+    },
+  });
+
+  const handleAuthorizeRetake = async (studentId: string, studentName: string) => {
+    if (!selectedExam?.id) return;
+    setRetakingStudentId(studentId);
+    try {
+      await authorizeStudentRetake({
+        studentId,
+        testId: selectedExam.id,
+        reason: "Repetição autorizada pela administração em Gestão de Exames",
+      });
+      toast({
+        title: "Repetição autorizada",
+        description: `${studentName} já pode repetir "${selectedExam.title}".`,
+      });
+      await Promise.all([refetchParticipants(), refetchRetakes()]);
+      queryClient.invalidateQueries({ queryKey: ["admin-exam-result-counts"] });
+    } catch (err: any) {
+      toast({
+        title: "Erro ao mandar repetir",
+        description: err?.message || "Não foi possível autorizar a repetição.",
+        variant: "destructive",
+      });
+    } finally {
+      setRetakingStudentId(null);
+    }
+  };
 
   const getStatus = (t: any) => {
     const now = new Date();
@@ -121,8 +231,17 @@ export default function AdminExams() {
         </motion.div>
       </div>
 
+      <Tabs defaultValue="exams" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="exams">Exames & Avaliações ({filtered.length})</TabsTrigger>
+          <TabsTrigger value="retakes" className="gap-1.5">
+            <RotateCcw className="h-3.5 w-3.5" /> Tentativas Repetidas ({retakeLogs.length})
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="exams" className="space-y-4">
       {/* Filter bar */}
-      <motion.div {...fadeUp(0.2)} className="mb-6">
+      <motion.div {...fadeUp(0.2)} className="mb-2">
         <div className="relative max-w-md">
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
@@ -181,6 +300,15 @@ export default function AdminExams() {
                           <span>{counts.total} participantes</span>
                         </div>
 
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 text-xs gap-1.5"
+                          onClick={() => setSelectedExam(e)}
+                        >
+                          <Users className="h-3.5 w-3.5" /> Participantes / Repetir
+                        </Button>
+
                         <Badge
                           variant={
                             status === "Em curso"
@@ -208,6 +336,151 @@ export default function AdminExams() {
           })
         )}
       </div>
+        </TabsContent>
+
+        <TabsContent value="retakes">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <History className="h-4 w-4 text-primary" />
+                Histórico de Tentativas Repetidas
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b bg-muted/50">
+                      <th className="text-left p-3 font-medium text-muted-foreground">Estudante</th>
+                      <th className="text-left p-3 font-medium text-muted-foreground">Avaliação</th>
+                      <th className="text-left p-3 font-medium text-muted-foreground">Tentativa Anterior</th>
+                      <th className="text-left p-3 font-medium text-muted-foreground">Autorizado por</th>
+                      <th className="text-left p-3 font-medium text-muted-foreground">Data/Hora</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {retakeLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="p-8 text-center text-muted-foreground">
+                          Ainda nenhuma repetição foi autorizada.
+                        </td>
+                      </tr>
+                    ) : (
+                      retakeLogs.map((rl: any) => (
+                        <tr key={rl.id} className="border-b last:border-0">
+                          <td className="p-3 font-medium">{rl.studentName}</td>
+                          <td className="p-3">{rl.testTitle}</td>
+                          <td className="p-3">
+                            <Badge variant="outline" className="text-[10px] mr-1.5">
+                              {rl.previousStatus}
+                            </Badge>
+                            {rl.previousScore !== null && rl.previousScore !== undefined && (
+                              <span className="text-muted-foreground">{rl.previousScore} pt</span>
+                            )}
+                          </td>
+                          <td className="p-3">{rl.authorizedByName}</td>
+                          <td className="p-3 text-muted-foreground whitespace-nowrap">
+                            {new Date(rl.created_at).toLocaleString("pt-PT")}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* Modal de Participantes com Repetição em 1 Clique */}
+      <Dialog open={!!selectedExam} onOpenChange={(open) => !open && setSelectedExam(null)}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="font-heading">
+              Participantes — {selectedExam?.title}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Autoriza um estudante a repetir esta avaliação com apenas 1 clique. O estudante será notificado automaticamente.
+            </DialogDescription>
+          </DialogHeader>
+
+          {loadingParticipants ? (
+            <div className="py-10 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" /> A carregar participantes...
+            </div>
+          ) : participants.length === 0 ? (
+            <div className="py-10 text-center text-sm text-muted-foreground">
+              Ainda nenhum estudante iniciou ou submeteu esta avaliação.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {participants.map((p: any) => {
+                const studentPreviousRetakes = retakeLogs.filter(
+                  (rl: any) => rl.user_id === p.student_id && rl.testId === selectedExam?.id
+                );
+                return (
+                <div
+                  key={p.id || p.student_id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-border bg-card"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-sm font-semibold truncate">{p.studentName}</p>
+                    <p className="text-xs text-muted-foreground truncate">{p.studentEmail}</p>
+                    <div className="flex items-center gap-2 pt-1 flex-wrap">
+                      <Badge variant={p.status === "terminated" || p.status === "invalidated" ? "destructive" : p.status === "retake_authorized" ? "default" : "outline"} className="text-[10px]">
+                        {p.status === "completed" ? "Concluído" :
+                         p.status === "in_progress" ? "Em curso" :
+                         p.status === "retake_authorized" ? "Repetição Autorizada" :
+                         p.status === "terminated" ? "Encerrado" :
+                         p.status === "approved" ? "Aprovado" :
+                         p.status === "invalidated" ? "Anulado" :
+                         p.status === "requires_info" ? "Esclarecimento" : p.status}
+                      </Badge>
+                      {p.max_score > 0 && (
+                        <span className="text-xs text-muted-foreground">
+                          Nota: <strong className="text-foreground">{p.score ?? 0}/{p.max_score}</strong>
+                        </span>
+                      )}
+                      {p.tab_switches > 0 && (
+                        <span className="text-xs text-amber-600">Saídas aba: {p.tab_switches}</span>
+                      )}
+                      {studentPreviousRetakes.length > 0 && (
+                        <Badge variant="secondary" className="text-[10px] gap-1">
+                          <History className="h-3 w-3" /> {studentPreviousRetakes.length} repetição(ões) anterior(es)
+                        </Badge>
+                      )}
+                    </div>
+                    {studentPreviousRetakes.length > 0 && (
+                      <p className="text-[11px] text-muted-foreground">
+                        Última repetição autorizada em{" "}
+                        {new Date(studentPreviousRetakes[0].created_at).toLocaleString("pt-PT")} (estado anterior:{" "}
+                        {studentPreviousRetakes[0].previousStatus}
+                        {studentPreviousRetakes[0].previousScore !== null && studentPreviousRetakes[0].previousScore !== undefined
+                          ? `, ${studentPreviousRetakes[0].previousScore} pt`
+                          : ""}
+                        )
+                      </p>
+                    )}
+                  </div>
+
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={retakingStudentId === p.student_id}
+                    onClick={() => handleAuthorizeRetake(p.student_id, p.studentName)}
+                    className="gap-1.5 text-xs shrink-0"
+                  >
+                    <RotateCcw className={`h-3.5 w-3.5 ${retakingStudentId === p.student_id ? "animate-spin" : ""}`} />
+                    {retakingStudentId === p.student_id ? "A libertar..." : "Mandar Repetir"}
+                  </Button>
+                </div>
+                );
+              })}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </DashboardLayout>
   );
 }

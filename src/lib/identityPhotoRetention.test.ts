@@ -3,6 +3,8 @@ import {
   formatCountdown,
   computeInitialDeleteAt,
   extractStorageLocationFromUrl,
+  isValidUuid,
+  sanitizeLegacyStorageUrl,
 } from "./identityPhotoRetention";
 
 describe("identityPhotoRetention", () => {
@@ -23,14 +25,19 @@ describe("identityPhotoRetention", () => {
     expect(computeInitialDeleteAt(oldIso, 60, now)).toBe(now + 60_000);
   });
 
-  it("extrai bucket e caminho de ficheiro de URLs do Supabase Storage e ignora dataURLs", () => {
+  it("valida UUIDs e filtra URLs de Docker local antigo quando ligado a Supabase Cloud", () => {
+    expect(isValidUuid("local_1796764638460")).toBe(false);
+    expect(isValidUuid("e5ee5945-6f8a-49f1-8ddf-c61597146b32")).toBe(true);
+
+    const legacyUrl = "http://127.0.0.1:54321/storage/v1/object/public/exam_photos/a/b.jpg";
+    expect(sanitizeLegacyStorageUrl(legacyUrl, "https://vxsifelkubkojtimzejx.supabase.co")).toBeNull();
+    expect(sanitizeLegacyStorageUrl(legacyUrl, "http://127.0.0.1:54321")).toBe(legacyUrl);
+
+    const cloudUrl = "https://vxsifelkubkojtimzejx.supabase.co/storage/v1/object/public/exam_photos/identity_verifications/stu1/123.jpg";
+    expect(sanitizeLegacyStorageUrl(cloudUrl, "https://vxsifelkubkojtimzejx.supabase.co")).toBe(cloudUrl);
     expect(extractStorageLocationFromUrl("data:image/jpeg;base64,abc")).toBeNull();
     expect(extractStorageLocationFromUrl(null)).toBeNull();
-    expect(
-      extractStorageLocationFromUrl(
-        "http://127.0.0.1:54321/storage/v1/object/public/exam_photos/identity_verifications/stu1/123.jpg"
-      )
-    ).toEqual({
+    expect(extractStorageLocationFromUrl(cloudUrl)).toEqual({
       bucket: "exam_photos",
       path: "identity_verifications/stu1/123.jpg",
     });

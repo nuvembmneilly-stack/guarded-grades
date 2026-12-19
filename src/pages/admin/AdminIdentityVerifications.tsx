@@ -71,10 +71,14 @@ import {
   computeInitialDeleteAt,
   extractStorageLocationFromUrl,
   formatCountdown,
+  isValidUuid,
+  sanitizeLegacyStorageUrl,
   loadAutoDeleteConfig,
   loadPhotoSchedules,
   saveAutoDeleteConfig,
   savePhotoSchedules,
+  fetchRemoteRetentionState,
+  saveRemoteRetentionState,
 } from "@/lib/identityPhotoRetention";
 
 export interface VerificationRecord {
@@ -151,6 +155,33 @@ export default function AdminIdentityVerifications() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [deletingPhotoId, setDeletingPhotoId] = useState<string | null>(null);
   const deletingIdsRef = useRef<Set<string>>(new Set());
+  const invalidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const scheduleBatchedInvalidate = useCallback(() => {
+    if (invalidateTimerRef.current) clearTimeout(invalidateTimerRef.current);
+    invalidateTimerRef.current = setTimeout(() => {
+      queryClient.invalidateQueries({ queryKey: ["admin-identity-verifications"] });
+    }, 600);
+  }, [queryClient]);
+
+  useEffect(() => {
+    return () => {
+      if (invalidateTimerRef.current) clearTimeout(invalidateTimerRef.current);
+    };
+  }, []);
+
+  // Sincronizar configuração e cronómetros de retenção com o Supabase entre administradores
+  useEffect(() => {
+    let active = true;
+    fetchRemoteRetentionState().then((remote) => {
+      if (!active || !remote) return;
+      setAutoDeleteConfig(remote.config);
+      setPhotoSchedules(remote.schedules);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const {
     data: verifications = [],
@@ -159,11 +190,18 @@ export default function AdminIdentityVerifications() {
     refetch,
   } = useQuery<VerificationRecord[]>({
     queryKey: ["admin-identity-verifications"],
+    retry: 1,
+    staleTime: 15_000,
+    refetchOnWindowFocus: false,
     queryFn: async () => {
+      // Selecionar apenas colunas necessárias (omitem-se metadados pesados para evitar statement timeout)
       const { data: dbData, error } = await (supabase as any)
         .from("verificacoes_identidade")
-        .select("*")
-        .order("data_verificacao", { ascending: false });
+        .select(
+          "id, estudante_id, data_verificacao, resultado, pontuacao_similaridade, limiar_aplicado, motivo, estado_revisao, revisto_por, data_revisao, notas_revisao, foto_capturada_url, foto_referencia_url, suspeita, nivel_alerta, user_agent, ip_address, created_at"
+        )
+        .order("data_verificacao", { ascending: false })
+        .limit(150);
 
       if (error) {
         console.warn("Aviso ao carregar verificacoes_identidade da BD:", error.message);
@@ -176,14 +214,42 @@ export default function AdminIdentityVerifications() {
         for (let i = 0; i < window.localStorage.length; i++) {
           const key = window.localStorage.key(i);
           if (key && key.startsWith("verification_history_")) {
-            const list = JSON.parse(window.localStorage.getItem(key) || "[]");
-            if (Array.isArray(list)) localRecords.push(...list);
+            const rawList = JSON.parse(window.localStorage.getItem(key) || "[]");
+            if (Array.isArray(rawList)) {
+              // Limpar URLs antigas do Docker local (127.0.0.1:54321) para não gerar ERR_CONNECTION_REFUSED
+              let localChanged = false;
+              const cleaned = rawList.map((item: any) => {
+                const safeCap = sanitizeLegacyStorageUrl(item?.foto_capturada_url);
+                const safeRef = sanitizeLegacyStorageUrl(item?.foto_referencia_url);
+                if (safeCap !== (item?.foto_capturada_url ?? null) || safeRef !== (item?.foto_referencia_url ?? null)) {
+                  localChanged = true;
+                  return {
+                    ...item,
+                    foto_capturada_url: safeCap,
+                    foto_referencia_url: safeRef,
+                  };
+                }
+                return item;
+              });
+              if (localChanged) {
+                window.localStorage.setItem(key, JSON.stringify(cleaned));
+              }
+              localRecords.push(...cleaned);
+            }
           }
         }
         if (localRecords.length > 0) {
           const existingIds = new Set(rawRecords.map((r: any) => r.id));
           for (const lr of localRecords) {
-            if (!existingIds.has(lr.id)) {
+            const hasDbMatch = rawRecords.some(
+              (dbRow: any) =>
+                dbRow.estudante_id === lr.estudante_id &&
+                Math.abs(
+                  new Date(dbRow.data_verificacao).getTime() -
+                    new Date(lr.data_verificacao).getTime()
+                ) < 15000
+            );
+            if (!existingIds.has(lr.id) && !hasDbMatch) {
               rawRecords.push(lr);
             }
           }
@@ -217,21 +283,34 @@ export default function AdminIdentityVerifications() {
           r.resultado === "nao_correspondencia" ||
           (r.metadados && r.metadados.alerta_intruso === true);
 
-        return {
-          ...r,
-          suspeita: isSuspicious,
-          nivel_alerta: r.nivel_alerta || (r.resultado === "nao_correspondencia" ? "critico" : "normal"),
-          foto_referencia_url:
-            r.foto_referencia_url ||
+        const safeCaptured = sanitizeLegacyStorageUrl(r.foto_capturada_url);
+        const safeRef = sanitizeLegacyStorageUrl(
+          r.foto_referencia_url ||
             profileMap[r.estudante_id]?.reference_photo_url ||
             profileMap[r.estudante_id]?.avatar_url ||
-            null,
-          estudante: profileMap[r.estudante_id] || {
-            full_name: "Estudante",
-            email: "—",
-            avatar_url: null,
-            reference_photo_url: null,
-          },
+            null
+        );
+
+        const prof = profileMap[r.estudante_id];
+
+        return {
+          ...r,
+          foto_capturada_url: safeCaptured,
+          foto_referencia_url: safeRef,
+          suspeita: isSuspicious,
+          nivel_alerta: r.nivel_alerta || (r.resultado === "nao_correspondencia" ? "critico" : "normal"),
+          estudante: prof
+            ? {
+                ...prof,
+                avatar_url: sanitizeLegacyStorageUrl(prof.avatar_url),
+                reference_photo_url: sanitizeLegacyStorageUrl(prof.reference_photo_url),
+              }
+            : {
+                full_name: "Estudante",
+                email: "—",
+                avatar_url: null,
+                reference_photo_url: null,
+              },
         };
       });
     },
@@ -242,26 +321,123 @@ export default function AdminIdentityVerifications() {
       id,
       estado,
       notas,
+      decision = "manual",
+      record,
     }: {
       id: string;
       estado: "pendente" | "revista" | "encerrada";
       notas: string;
+      decision?: "approve" | "diverge" | "homologate" | "manual";
+      record?: VerificationRecord;
     }) => {
       const nowIso = new Date().toISOString();
-      const updatePayload = {
+      const updatePayload: Record<string, any> = {
         estado_revisao: estado,
         notas_revisao: notas,
         revisto_por: user?.id || null,
         data_revisao: nowIso,
       };
 
-      const { error } = await (supabase as any)
-        .from("verificacoes_identidade")
-        .update(updatePayload)
-        .eq("id", id);
+      if (decision === "approve" || decision === "homologate") {
+        updatePayload.resultado = "correspondencia";
+        updatePayload.suspeita = false;
+        updatePayload.nivel_alerta = "normal";
+      } else if (decision === "diverge") {
+        updatePayload.resultado = "nao_correspondencia";
+        updatePayload.suspeita = true;
+        updatePayload.nivel_alerta = "critico";
+      }
 
-      if (error) {
-        console.warn("Aviso ao atualizar revisão na BD:", error.message);
+      const isUuid = isValidUuid(id);
+      let persistedId = id;
+
+      if (isUuid) {
+        const { data: updatedRow, error } = await (supabase as any)
+          .from("verificacoes_identidade")
+          .update(updatePayload)
+          .eq("id", id)
+          .select("id")
+          .maybeSingle();
+
+        if (error) {
+          throw new Error(`Erro na base de dados: ${error.message}`);
+        }
+        if (!updatedRow) {
+          throw new Error("Registo não encontrado ou sem permissão de administrador para atualizar.");
+        }
+      } else if (record?.estudante_id) {
+        const { data: insertedRow, error: insertErr } = await (supabase as any)
+          .from("verificacoes_identidade")
+          .insert({
+            estudante_id: record.estudante_id,
+            data_verificacao: record.data_verificacao || nowIso,
+            resultado: updatePayload.resultado || record.resultado || "inconclusivo",
+            pontuacao_similaridade: record.pontuacao_similaridade ?? null,
+            limiar_aplicado: record.limiar_aplicado ?? 68,
+            motivo: record.motivo || null,
+            foto_capturada_url: record.foto_capturada_url || null,
+            foto_referencia_url: record.foto_referencia_url || null,
+            suspeita: updatePayload.suspeita ?? record.suspeita ?? false,
+            nivel_alerta: updatePayload.nivel_alerta || record.nivel_alerta || "normal",
+            metadados: record.metadados || {},
+            ...updatePayload,
+          })
+          .select("id")
+          .single();
+
+        if (insertErr) {
+          throw new Error(`Não foi possível persistir o registo local na base de dados: ${insertErr.message}`);
+        }
+        persistedId = insertedRow.id;
+      }
+
+      const targetStudentId = record?.estudante_id || selectedRecord?.estudante_id;
+      if (targetStudentId) {
+        await (supabase as any)
+          .from("activity_logs")
+          .insert({
+            user_id: targetStudentId,
+            action: "admin_identity_review",
+            details: {
+              verification_id: persistedId,
+              estado_revisao: estado,
+              decision,
+              notes: notas,
+              reviewed_by: user?.id || null,
+              timestamp: nowIso,
+            },
+          })
+          .then(undefined, () => undefined);
+
+        if (decision === "approve" || decision === "diverge" || decision === "homologate") {
+          const notifTitle =
+            decision === "diverge"
+              ? "Divergência de identidade sinalizada"
+              : decision === "homologate"
+              ? "Fotografia oficial de perfil atualizada"
+              : "Verificação de identidade aprovada";
+          const notifMessage =
+            decision === "diverge"
+              ? "A administração registou uma divergência na tua verificação facial. Atualiza a tua fotografia oficial ou contacta a secretaria."
+              : decision === "homologate"
+              ? "A administração definiu a tua captura mais recente como fotografia oficial do perfil."
+              : "A tua verificação de identidade foi revista e confirmada pela administração.";
+
+          await (supabase as any)
+            .from("notifications")
+            .insert({
+              user_id: targetStudentId,
+              title: notifTitle,
+              message: notifMessage,
+              type: "general",
+              link: "/student",
+              metadata: {
+                verification_id: persistedId,
+                decision,
+              },
+            })
+            .then(undefined, () => undefined);
+        }
       }
 
       try {
@@ -270,20 +446,21 @@ export default function AdminIdentityVerifications() {
           if (key && key.startsWith("verification_history_")) {
             const list = JSON.parse(window.localStorage.getItem(key) || "[]");
             const updated = list.map((item: any) =>
-              item.id === id ? { ...item, ...updatePayload } : item
+              item.id === id ? { ...item, id: persistedId, ...updatePayload } : item
             );
             window.localStorage.setItem(key, JSON.stringify(updated));
           }
         }
       } catch {}
 
-      return { id, ...updatePayload };
+      return { id: persistedId, ...updatePayload };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin-identity-verifications"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-students"] });
       toast({
         title: "Revisão guardada",
-        description: "O parecer administrativo foi atualizado.",
+        description: "O parecer administrativo foi gravado com sucesso na base de dados.",
       });
       setSelectedRecord(null);
     },
@@ -322,16 +499,19 @@ export default function AdminIdentityVerifications() {
           foto_eliminada_modo: options?.automatic ? "automatico" : "manual",
         };
 
-        const { error } = await (supabase as any)
-          .from("verificacoes_identidade")
-          .update({
-            foto_capturada_url: null,
-            metadados: updatedMeta,
-          })
-          .eq("id", record.id);
+        // Apenas atualizar na BD quando o id for um UUID real (evita erro 400 para registos "local_*")
+        if (isValidUuid(record.id)) {
+          const { error } = await (supabase as any)
+            .from("verificacoes_identidade")
+            .update({
+              foto_capturada_url: null,
+              metadados: updatedMeta,
+            })
+            .eq("id", record.id);
 
-        if (error) {
-          console.warn("Aviso ao atualizar eliminação da foto na BD:", error.message);
+          if (error) {
+            console.warn("Aviso ao atualizar eliminação da foto na BD:", error.message);
+          }
         }
 
         try {
@@ -364,28 +544,29 @@ export default function AdminIdentityVerifications() {
             : prev
         );
 
-        queryClient.invalidateQueries({ queryKey: ["admin-identity-verifications"] });
-
-        toast({
-          title: options?.automatic
-            ? "Foto eliminada automaticamente"
-            : "Foto capturada eliminada",
-          description: options?.automatic
-            ? `A captura de ${record.estudante?.full_name || "estudante"} expirou e foi removida.`
-            : "A fotografia capturada foi removida permanentemente do registo.",
-        });
+        if (options?.automatic) {
+          scheduleBatchedInvalidate();
+        } else {
+          queryClient.invalidateQueries({ queryKey: ["admin-identity-verifications"] });
+          toast({
+            title: "Foto capturada eliminada",
+            description: "A fotografia capturada foi removida permanentemente do registo.",
+          });
+        }
       } catch (err: any) {
-        toast({
-          title: "Erro ao eliminar fotografia",
-          description: err?.message || "Não foi possível remover a fotografia.",
-          variant: "destructive",
-        });
+        if (!options?.automatic) {
+          toast({
+            title: "Erro ao eliminar fotografia",
+            description: err?.message || "Não foi possível remover a fotografia.",
+            variant: "destructive",
+          });
+        }
       } finally {
         deletingIdsRef.current.delete(record.id);
         setDeletingPhotoId((curr) => (curr === record.id ? null : curr));
       }
     },
-    [queryClient, toast]
+    [queryClient, scheduleBatchedInvalidate, toast]
   );
 
   // Inicializar agendas de eliminação automática para registos com foto capturada
@@ -412,10 +593,11 @@ export default function AdminIdentityVerifications() {
     if (changed) {
       setPhotoSchedules(nextSchedules);
       savePhotoSchedules(nextSchedules);
+      saveRemoteRetentionState(autoDeleteConfig, nextSchedules, user?.id);
     }
-  }, [verifications, autoDeleteConfig.enabled, autoDeleteConfig.durationSeconds, photoSchedules]);
+  }, [verifications, autoDeleteConfig, photoSchedules, user?.id]);
 
-  // Cronómetro em tempo real (tick 1s) e disparo de eliminação automática quando chega a 00:00
+  // Cronómetro em tempo real (tick 1s) e disparo controlado de eliminação automática
   useEffect(() => {
     const interval = window.setInterval(() => {
       const currentNow = Date.now();
@@ -423,11 +605,16 @@ export default function AdminIdentityVerifications() {
 
       if (!autoDeleteConfig.enabled) return;
 
-      for (const record of verifications) {
-        if (!record.foto_capturada_url) continue;
+      const expired = verifications.filter((record) => {
+        if (!record.foto_capturada_url) return false;
         const entry = photoSchedules[record.id];
-        if (!entry || entry.paused) continue;
-        if (entry.deleteAt <= currentNow && !deletingIdsRef.current.has(record.id)) {
+        if (!entry || entry.paused) return false;
+        return entry.deleteAt <= currentNow && !deletingIdsRef.current.has(record.id);
+      });
+
+      if (expired.length > 0) {
+        // Processar em lote moderado (máx. 5 por ciclo) para não saturar ligações
+        for (const record of expired.slice(0, 5)) {
           deleteCapturedPhoto(record, { automatic: true });
         }
       }
@@ -440,6 +627,7 @@ export default function AdminIdentityVerifications() {
     const nextConfig = { ...autoDeleteConfig, enabled };
     setAutoDeleteConfig(nextConfig);
     saveAutoDeleteConfig(nextConfig);
+    saveRemoteRetentionState(nextConfig, photoSchedules, user?.id);
     toast({
       title: enabled ? "Eliminação automática ativada" : "Eliminação automática pausada",
       description: enabled
@@ -468,6 +656,7 @@ export default function AdminIdentityVerifications() {
     }
     setPhotoSchedules(updatedSchedules);
     savePhotoSchedules(updatedSchedules);
+    saveRemoteRetentionState(nextConfig, updatedSchedules, user?.id);
 
     const preset = RETENTION_PRESETS.find((p) => p.seconds === seconds);
     toast({
@@ -495,6 +684,7 @@ export default function AdminIdentityVerifications() {
     };
     setPhotoSchedules(updated);
     savePhotoSchedules(updated);
+    saveRemoteRetentionState(autoDeleteConfig, updated, user?.id);
   };
 
   const handleSetRecordCountdown = (recordId: string, seconds: number) => {
@@ -508,11 +698,13 @@ export default function AdminIdentityVerifications() {
     };
     setPhotoSchedules(updated);
     savePhotoSchedules(updated);
+    let nextCfg = autoDeleteConfig;
     if (!autoDeleteConfig.enabled) {
-      const nextCfg = { ...autoDeleteConfig, enabled: true };
+      nextCfg = { ...autoDeleteConfig, enabled: true };
       setAutoDeleteConfig(nextCfg);
       saveAutoDeleteConfig(nextCfg);
     }
+    saveRemoteRetentionState(nextCfg, updated, user?.id);
   };
 
   // Estatísticas globais para os cartões e contadores das abas
@@ -687,18 +879,24 @@ export default function AdminIdentityVerifications() {
   const handleHomologatePhoto = async (record: VerificationRecord) => {
     if (!record.foto_capturada_url) return;
     try {
-      await (supabase as any)
+      const { error: profileError } = await (supabase as any)
         .from("profiles")
         .update({ reference_photo_url: record.foto_capturada_url })
         .eq("id", record.estudante_id);
 
+      if (profileError) {
+        throw new Error(profileError.message);
+      }
+
       const note = "Captura homologada como fotografia oficial do perfil pelo administrador.";
       setReviewState("revista");
       setReviewNotes(note);
-      reviewMutation.mutate({
+      await reviewMutation.mutateAsync({
         id: record.id,
         estado: "revista",
         notas: note,
+        decision: "homologate",
+        record,
       });
 
       toast({
@@ -1543,6 +1741,7 @@ export default function AdminIdentityVerifications() {
                       type="button"
                       size="sm"
                       variant="outline"
+                      disabled={reviewMutation.isPending}
                       onClick={() => {
                         const note =
                           "Identidade confirmada manualmente após comparação visual (variação de iluminação ou ângulo).";
@@ -1552,6 +1751,8 @@ export default function AdminIdentityVerifications() {
                           id: selectedRecord.id,
                           estado: "revista",
                           notas: note,
+                          decision: "approve",
+                          record: selectedRecord,
                         });
                       }}
                       className="text-xs gap-1.5"
@@ -1564,6 +1765,7 @@ export default function AdminIdentityVerifications() {
                       type="button"
                       size="sm"
                       variant="outline"
+                      disabled={reviewMutation.isPending}
                       onClick={() => {
                         const note = "Divergência confirmada após análise visual. Ocorrência sinalizada.";
                         setReviewState("encerrada");
@@ -1572,6 +1774,8 @@ export default function AdminIdentityVerifications() {
                           id: selectedRecord.id,
                           estado: "encerrada",
                           notas: note,
+                          decision: "diverge",
+                          record: selectedRecord,
                         });
                       }}
                       className="text-xs gap-1.5 text-destructive hover:text-destructive"
@@ -1639,6 +1843,8 @@ export default function AdminIdentityVerifications() {
                           id: selectedRecord.id,
                           estado: reviewState,
                           notas: reviewNotes,
+                          decision: "manual",
+                          record: selectedRecord,
                         });
                       }}
                       className="text-xs"

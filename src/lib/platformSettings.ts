@@ -24,6 +24,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
 };
 
 const STORAGE_KEY = "guarded_grades_platform_settings";
+const REMOTE_SETTING_KEY = "platform_general";
 
 export function getPlatformSettings(): PlatformSettings {
   if (typeof window === "undefined") return DEFAULT_PLATFORM_SETTINGS;
@@ -39,6 +40,39 @@ export function getPlatformSettings(): PlatformSettings {
   return DEFAULT_PLATFORM_SETTINGS;
 }
 
+export async function fetchRemotePlatformSettings(): Promise<PlatformSettings> {
+  const localFallback = getPlatformSettings();
+  try {
+    const { data, error } = await (supabase as any)
+      .from("platform_settings")
+      .select("setting_value")
+      .eq("setting_key", REMOTE_SETTING_KEY)
+      .maybeSingle();
+
+    if (error || !data?.setting_value) {
+      return localFallback;
+    }
+
+    const merged: PlatformSettings = {
+      ...DEFAULT_PLATFORM_SETTINGS,
+      ...(data.setting_value as Partial<PlatformSettings>),
+    };
+
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        window.dispatchEvent(new CustomEvent("platformSettingsUpdated", { detail: merged }));
+      } catch {
+        // Ignorar falha de cache local
+      }
+    }
+
+    return merged;
+  } catch {
+    return localFallback;
+  }
+}
+
 export async function savePlatformSettings(newSettings: Partial<PlatformSettings>): Promise<PlatformSettings> {
   const current = getPlatformSettings();
   const merged: PlatformSettings = { ...current, ...newSettings };
@@ -46,25 +80,38 @@ export async function savePlatformSettings(newSettings: Partial<PlatformSettings
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
-      // Dispatch storage event for other components in same window
       window.dispatchEvent(new CustomEvent("platformSettingsUpdated", { detail: merged }));
     } catch (e) {
       console.warn("Erro ao salvar configurações no localStorage:", e);
     }
   }
 
-  // Tentar persistir na base de dados (activity_logs ou tabela de configurações)
-  try {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      await (supabase as any).from("activity_logs").insert({
+  const { data: { user } } = await supabase.auth.getUser();
+  if (user) {
+    const { error } = await (supabase as any)
+      .from("platform_settings")
+      .upsert(
+        {
+          setting_key: REMOTE_SETTING_KEY,
+          setting_value: merged,
+          updated_by: user.id,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "setting_key" }
+      );
+
+    if (error) {
+      throw new Error(error.message || "Erro ao guardar configurações no Supabase.");
+    }
+
+    await (supabase as any)
+      .from("activity_logs")
+      .insert({
         user_id: user.id,
         action: "platform_settings_updated",
         details: merged,
-      });
-    }
-  } catch (err) {
-    // Ignora se não conseguir logar, mantendo persistência no localStorage
+      })
+      .then(undefined, () => undefined);
   }
 
   return merged;
@@ -74,11 +121,19 @@ export function usePlatformSettings() {
   const [settings, setSettings] = useState<PlatformSettings>(getPlatformSettings);
 
   useEffect(() => {
+    let active = true;
+    fetchRemotePlatformSettings().then((remote) => {
+      if (active) setSettings(remote);
+    });
+
     const handleUpdate = (e: any) => {
       if (e.detail) setSettings(e.detail);
     };
     window.addEventListener("platformSettingsUpdated", handleUpdate);
-    return () => window.removeEventListener("platformSettingsUpdated", handleUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener("platformSettingsUpdated", handleUpdate);
+    };
   }, []);
 
   return {

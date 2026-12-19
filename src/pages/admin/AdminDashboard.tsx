@@ -132,16 +132,16 @@ export default function AdminDashboard() {
       const [identityRes, photoRes, examRes] = await Promise.all([
         (supabase as any)
           .from("verificacoes_identidade")
-          .select("*", { count: "exact", head: true })
+          .select("id", { count: "exact", head: true })
           .eq("estado_revisao", "pendente")
           .or("suspeita.eq.true,resultado.eq.nao_correspondencia"),
         supabase
           .from("exam_photos")
-          .select("*", { count: "exact", head: true })
+          .select("id", { count: "exact", head: true })
           .in("match_status", ["mismatch", "warning"]),
         supabase
           .from("exam_results")
-          .select("*", { count: "exact", head: true })
+          .select("id", { count: "exact", head: true })
           .in("status", ["in_progress", "requires_info", "terminated"])
           .or("tab_switches.gt.2,status.eq.requires_info,status.eq.terminated"),
       ]);

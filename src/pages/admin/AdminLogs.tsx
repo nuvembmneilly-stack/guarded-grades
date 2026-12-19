@@ -2,10 +2,12 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageHeader } from "@/components/dashboard/StatsCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useState } from "react";
-import { LogIn, LogOut, AlertTriangle, Eye, Users, TrendingUp, ShieldCheck } from "lucide-react";
+import { LogIn, LogOut, AlertTriangle, Eye, Users, TrendingUp, ShieldCheck, RotateCcw } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { isProctoringViolationLog, parseActivityDetails } from "@/lib/proctoringEvents";
 import { formatDistanceToNow } from "date-fns";
 import { pt } from "date-fns/locale";
 
@@ -28,11 +30,15 @@ const badgeLabels: Record<string, string> = {
   action: "Ação",
 };
 
-function getLogType(action?: string | null) {
+function getLogType(action?: string | null, details?: unknown) {
   const a = (action || "").toLowerCase();
   if (a.includes("login") || a.includes("entrou") || a.includes("registo")) return "login";
   if (a.includes("logout") || a.includes("saiu")) return "logout";
-  if (a.includes("alert") || a.includes("fraude") || a.includes("switch") || a.includes("proctoring_")) return "alert";
+  if (a === "exam_session_started" || a === "teacher_verdict_submitted") return "action";
+  if (a.startsWith("proctoring_")) {
+    return isProctoringViolationLog({ action, details }, parseActivityDetails(details)) ? "alert" : "action";
+  }
+  if (a.includes("alert") || a.includes("fraude") || a.includes("switch")) return "alert";
   return "action";
 }
 
@@ -142,6 +148,48 @@ export default function AdminLogs() {
     },
   });
 
+  const { data: retakeLogs = [] } = useQuery({
+    queryKey: ["admin-retake-logs"],
+    queryFn: async () => {
+      const { data: rows } = await (supabase as any)
+        .from("activity_logs")
+        .select("*")
+        .eq("action", "assessment_retake_authorized")
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (!rows?.length) return [];
+
+      const userIds = Array.from(
+        new Set(
+          rows
+            .flatMap((r: any) => {
+              const d = parseActivityDetails(r.details);
+              return [r.user_id, d.authorized_by];
+            })
+            .filter(Boolean)
+        )
+      ) as string[];
+
+      const { data: profs } = userIds.length
+        ? await supabase.from("profiles").select("id, full_name, email").in("id", userIds)
+        : { data: [] };
+      const profMap = Object.fromEntries((profs || []).map((p: any) => [p.id, p]));
+
+      return rows.map((r: any) => {
+        const d = parseActivityDetails(r.details);
+        return {
+          ...r,
+          studentName: r.user_id ? profMap[r.user_id]?.full_name || "Estudante" : "Estudante",
+          authorizedByName: d.authorized_by ? profMap[d.authorized_by]?.full_name || "Admin/Docente" : "Admin/Docente",
+          testTitle: d.test_title || "Avaliação",
+          previousStatus: d.previous_status || "—",
+          previousScore: d.previous_score,
+          reason: d.reason || "Repetição autorizada",
+        };
+      });
+    },
+  });
+
   // Compute per-user login count
   const userAccessMap: Record<string, { uid: string; name: string; email: string; count: number }> = {};
   for (const log of logs) {
@@ -212,6 +260,9 @@ export default function AdminLogs() {
           <TabsTrigger value="attendance_audit" className="gap-1.5">
             <ShieldCheck className="h-3.5 w-3.5" /> Auditoria de Assiduidade & Notas ({attendanceAuditLogs.length})
           </TabsTrigger>
+          <TabsTrigger value="retakes" className="gap-1.5">
+            <RotateCcw className="h-3.5 w-3.5" /> Tentativas Repetidas ({retakeLogs.length})
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="access">
@@ -247,7 +298,7 @@ export default function AdminLogs() {
                   </tr>
                 ) : (
                   logs.map((l: any, i: number) => {
-                    const type = getLogType(l.action);
+                    const type = getLogType(l.action, l.details);
                     const Icon = icons[type];
                     const name = l.profiles?.full_name ?? "Desconhecido";
                     const email = l.profiles?.email ?? "—";
@@ -347,6 +398,61 @@ export default function AdminLogs() {
                           <td className="p-3">{au.studentName}</td>
                           <td className="p-3">{au.actorName}</td>
                           <td className="p-3 text-muted-foreground">{formatTimeAgo(au.created_at)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="retakes">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Histórico de Repetições Autorizadas (Testes & Exames)</CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="overflow-x-auto">
+                <table className="w-full">
+                  <thead>
+                    <tr className="border-b bg-muted/50">
+                      <th className="text-left p-3 text-xs font-medium text-muted-foreground">Estudante</th>
+                      <th className="text-left p-3 text-xs font-medium text-muted-foreground">Avaliação</th>
+                      <th className="text-left p-3 text-xs font-medium text-muted-foreground">Estado / Nota Anterior</th>
+                      <th className="text-left p-3 text-xs font-medium text-muted-foreground">Autorizado por</th>
+                      <th className="text-left p-3 text-xs font-medium text-muted-foreground">Motivo</th>
+                      <th className="text-left p-3 text-xs font-medium text-muted-foreground">Data/Hora</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {retakeLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="p-8 text-center text-sm text-muted-foreground">
+                          Ainda não existem tentativas repetidas registadas.
+                        </td>
+                      </tr>
+                    ) : (
+                      retakeLogs.map((rl: any) => (
+                        <tr key={rl.id} className="border-b last:border-0 text-xs">
+                          <td className="p-3 font-medium">{rl.studentName}</td>
+                          <td className="p-3">{rl.testTitle}</td>
+                          <td className="p-3">
+                            <Badge variant="outline" className="text-[10px] mr-1.5">
+                              {rl.previousStatus}
+                            </Badge>
+                            {rl.previousScore !== null && rl.previousScore !== undefined && (
+                              <span className="text-muted-foreground">{rl.previousScore} pt</span>
+                            )}
+                          </td>
+                          <td className="p-3">{rl.authorizedByName}</td>
+                          <td className="p-3 text-muted-foreground max-w-[220px] truncate" title={rl.reason}>
+                            {rl.reason}
+                          </td>
+                          <td className="p-3 text-muted-foreground whitespace-nowrap">
+                            {formatTimeAgo(rl.created_at)}
+                          </td>
                         </tr>
                       ))
                     )}

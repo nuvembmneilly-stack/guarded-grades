@@ -10,6 +10,7 @@ import {
   resolveEffectiveAttendancePolicy,
   validatePolicyWeights,
 } from "./attendanceGrading";
+import { parseVideoconferenceCsv } from "./attendanceCsvParser";
 
 export interface ClassAttendanceRow {
   id: string;
@@ -283,24 +284,6 @@ export async function importVideoconferenceCsvAttendance(params: {
   policy?: AttendancePolicyConfig;
 }): Promise<{ matchedCount: number; unmatchedNames: string[] }> {
   const policy = params.policy || DEFAULT_ATTENDANCE_POLICY;
-  const lines = params.csvText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  if (lines.length < 2) {
-    throw new Error("O ficheiro CSV precisa de cabeçalho e pelo menos uma linha de participante.");
-  }
-
-  const sep = lines[0].includes(";") ? ";" : lines[0].includes("\t") ? "\t" : ",";
-  const headers = lines[0].split(sep).map((h) => h.replace(/^"|"$/g, "").trim().toLowerCase());
-
-  const nameIdx = headers.findIndex((h) => h.includes("nome") || h.includes("name") || h.includes("participant"));
-  const emailIdx = headers.findIndex((h) => h.includes("email") || h.includes("e-mail") || h.includes("mail"));
-  const durationIdx = headers.findIndex(
-    (h) => h.includes("dura") || h.includes("duration") || h.includes("minutos") || h.includes("minutes")
-  );
-  const joinIdx = headers.findIndex((h) => h.includes("entrada") || h.includes("join") || h.includes("start"));
 
   const { data: enrolls } = await (supabase as any)
     .from("enrollments")
@@ -311,61 +294,33 @@ export async function importVideoconferenceCsvAttendance(params: {
     ? await (supabase as any).from("profiles").select("id, full_name, email").in("id", studentIds)
     : { data: [] };
 
-  const startMs = new Date(params.sessionStartsAt).getTime();
-  let matchedCount = 0;
-  const unmatchedNames: string[] = [];
+  const preview = parseVideoconferenceCsv({
+    csvText: params.csvText,
+    students: (profiles || []) as Array<{ id: string; full_name: string; email: string }>,
+    sessionStartsAt: params.sessionStartsAt,
+    sessionDurationMinutes: params.sessionDurationMinutes,
+    policy,
+  });
 
-  for (let i = 1; i < lines.length; i++) {
-    const cols = lines[i].split(sep).map((c) => c.replace(/^"|"$/g, "").trim());
-    const rawEmail = emailIdx >= 0 ? cols[emailIdx]?.toLowerCase() : "";
-    const rawName = nameIdx >= 0 ? cols[nameIdx]?.toLowerCase() : cols[0]?.toLowerCase() || "";
-    const rawDuration = durationIdx >= 0 ? parseFloat(cols[durationIdx]?.replace(/[^\d.]/g, "") || "0") : 0;
-    const rawJoin = joinIdx >= 0 ? cols[joinIdx] : "";
-
-    const matchedProfile = (profiles || []).find((p: any) => {
-      if (rawEmail && p.email?.toLowerCase() === rawEmail) return true;
-      if (rawName && p.full_name?.toLowerCase() === rawName) return true;
-      return false;
-    });
-
-    if (!matchedProfile) {
-      unmatchedNames.push(rawEmail || rawName || `Linha ${i + 1}`);
-      continue;
-    }
-
-    let minutesLate = 0;
-    if (rawJoin && Number.isFinite(startMs)) {
-      const joinMs = new Date(rawJoin).getTime();
-      if (Number.isFinite(joinMs)) {
-        minutesLate = Math.max(0, Math.round((joinMs - startMs) / 60000));
-      }
-    }
-
-    const durationMins = Number.isFinite(rawDuration) && rawDuration > 0 ? Math.round(rawDuration) : params.sessionDurationMinutes;
-    const derived = calculateDurationBasedAttendanceStatus(
-      durationMins,
-      params.sessionDurationMinutes,
-      minutesLate,
-      policy
-    );
-
+  for (const row of preview.matched) {
     await confirmStudentSessionAttendance({
       classSessionId: params.classSessionId,
       subjectId: params.subjectId,
-      studentId: matchedProfile.id,
-      status: derived.status,
-      durationMinutes: durationMins,
-      joinedAt: rawJoin && !isNaN(new Date(rawJoin).getTime()) ? new Date(rawJoin).toISOString() : null,
-      notes: `Importado via relatório CSV (${durationMins} min)`,
+      studentId: row.studentId,
+      status: row.derivedStatus,
+      durationMinutes: row.durationMinutes,
+      joinedAt: row.joinedAtIso,
+      notes: `Importado via relatório CSV (${row.durationMinutes} min)`,
       confirmedBy: params.confirmedBy,
       source: "csv_import",
       policy,
     });
-
-    matchedCount += 1;
   }
 
-  return { matchedCount, unmatchedNames };
+  return {
+    matchedCount: preview.matched.length,
+    unmatchedNames: preview.unmatchedNames,
+  };
 }
 
 export async function submitAttendanceJustification(params: {

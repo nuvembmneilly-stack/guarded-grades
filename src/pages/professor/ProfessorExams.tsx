@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Plus, Clock, Shield, Trash2, ChevronDown, ChevronUp, CheckCircle2, FileText, AlertCircle, AlignLeft, ClipboardCheck } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -30,7 +31,7 @@ export default function ProfessorExams() {
   const [expandedExam, setExpandedExam] = useState<string | null>(null);
   const [reviewExam, setReviewExam] = useState<any | null>(null);
   const [examType, setExamType] = useState<"exam" | "retake" | "external">("exam");
-  const [form, setForm] = useState({ title: "", description: "", subjectId: "", duration: "120", startDate: "", endDate: "" });
+  const [form, setForm] = useState({ title: "", description: "", subjectId: "", duration: "120", startDate: "", endDate: "", shuffleQuestions: true, shuffleOptions: true });
   const [questions, setQuestions] = useState<DraftQuestion[]>([createEmptyDraftQuestion(2)]);
 
   // Carregar disciplinas atribuídas ao docente (ou todas caso seja Administrador)
@@ -142,6 +143,8 @@ export default function ProfessorExams() {
         subject_id: form.subjectId,
         duration_minutes: parseInt(form.duration) || 120,
         is_secure: true,
+        shuffle_questions: form.shuffleQuestions,
+        shuffle_options: form.shuffleOptions,
         test_type: "exam",
         assessment_type: examType,
         assessment_number: 1,
@@ -198,7 +201,7 @@ export default function ProfessorExams() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["prof-exams"] });
       setOpen(false);
-      setForm({ title: "", description: "", subjectId: "", duration: "120", startDate: "", endDate: "" });
+      setForm({ title: "", description: "", subjectId: "", duration: "120", startDate: "", endDate: "", shuffleQuestions: true, shuffleOptions: true });
       setQuestions([createEmptyDraftQuestion(2)]);
       toast({ title: "Exame criado com sucesso!", description: "O exame supervisionado já está configurado." });
     },
@@ -344,11 +347,35 @@ export default function ProfessorExams() {
                   </p>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border bg-muted/30 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="exam-shuffle-q" className="text-xs cursor-pointer">
+                      Baralhar perguntas por estudante
+                    </Label>
+                    <Switch
+                      id="exam-shuffle-q"
+                      checked={form.shuffleQuestions}
+                      onCheckedChange={(v) => setForm((f) => ({ ...f, shuffleQuestions: v }))}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="exam-shuffle-o" className="text-xs cursor-pointer">
+                      Baralhar opções por estudante
+                    </Label>
+                    <Switch
+                      id="exam-shuffle-o"
+                      checked={form.shuffleOptions}
+                      onCheckedChange={(v) => setForm((f) => ({ ...f, shuffleOptions: v }))}
+                    />
+                  </div>
+                </div>
+
                 {/* Perguntas */}
                 <QuestionBuilderList
                   questions={questions}
                   onChange={setQuestions}
                   defaultPoints={2}
+                  subjectId={form.subjectId}
                 />
 
                 <Button

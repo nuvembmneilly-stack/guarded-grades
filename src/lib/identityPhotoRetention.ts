@@ -1,3 +1,5 @@
+import { supabase } from "@/integrations/supabase/client";
+
 export interface AutoDeleteConfig {
   enabled: boolean;
   durationSeconds: number;
@@ -10,6 +12,7 @@ export interface PhotoScheduleEntry {
 
 export const AUTO_DELETE_CONFIG_KEY = "identity_photo_auto_delete_config_v1";
 export const AUTO_DELETE_SCHEDULES_KEY = "identity_photo_auto_delete_schedules_v1";
+const REMOTE_RETENTION_KEY = "identity_photo_retention";
 
 export const RETENTION_PRESETS = [
   { label: "30 segundos", seconds: 30 },
@@ -65,6 +68,62 @@ export function savePhotoSchedules(schedules: Record<string, PhotoScheduleEntry>
   } catch {}
 }
 
+export async function fetchRemoteRetentionState(): Promise<{
+  config: AutoDeleteConfig;
+  schedules: Record<string, PhotoScheduleEntry>;
+} | null> {
+  try {
+    const { data, error } = await (supabase as any)
+      .from("platform_settings")
+      .select("setting_value")
+      .eq("setting_key", REMOTE_RETENTION_KEY)
+      .maybeSingle();
+
+    if (error || !data?.setting_value) return null;
+    const val = data.setting_value as {
+      config?: Partial<AutoDeleteConfig>;
+      schedules?: Record<string, PhotoScheduleEntry>;
+    };
+
+    const config: AutoDeleteConfig = {
+      enabled: typeof val.config?.enabled === "boolean" ? val.config.enabled : DEFAULT_AUTO_DELETE_CONFIG.enabled,
+      durationSeconds:
+        typeof val.config?.durationSeconds === "number" && val.config.durationSeconds > 0
+          ? val.config.durationSeconds
+          : DEFAULT_AUTO_DELETE_CONFIG.durationSeconds,
+    };
+    const schedules = val.schedules && typeof val.schedules === "object" ? val.schedules : {};
+
+    saveAutoDeleteConfig(config);
+    savePhotoSchedules(schedules);
+    return { config, schedules };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveRemoteRetentionState(
+  config: AutoDeleteConfig,
+  schedules: Record<string, PhotoScheduleEntry>,
+  updatedBy?: string | null
+): Promise<void> {
+  try {
+    await (supabase as any)
+      .from("platform_settings")
+      .upsert(
+        {
+          setting_key: REMOTE_RETENTION_KEY,
+          setting_value: { config, schedules },
+          updated_by: updatedBy || null,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "setting_key" }
+      );
+  } catch {
+    // Cache local preservado como fallback
+  }
+}
+
 /**
  * Calcula a data-alvo inicial para eliminação automática de uma foto capturada.
  * Para registos recentes, baseia-se na data da verificação; para registos antigos sem agenda prévia,
@@ -105,17 +164,50 @@ export function formatCountdown(remainingMs: number): string {
 }
 
 /**
- * Extrai bucket e caminho de ficheiro de um URL público do Supabase Storage.
+ * Verifica se um identificador possui formato UUID válido antes de consultar/atualizar colunas UUID no Postgres.
+ */
+export function isValidUuid(id?: string | null): boolean {
+  if (!id || typeof id !== "string") return false;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id.trim());
+}
+
+/**
+ * Filtra URLs antigos apontando para o Docker local (127.0.0.1:54321 / localhost:54321)
+ * quando a plataforma está ligada a um servidor remoto, evitando erros ERR_CONNECTION_REFUSED.
+ */
+export function sanitizeLegacyStorageUrl(
+  url?: string | null,
+  activeSupabaseUrl?: string | null
+): string | null {
+  if (!url || typeof url !== "string") return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+
+  const isLocalDockerUrl = /^https?:\/\/(127\.0\.0\.1|localhost):54321\//i.test(trimmed);
+  if (!isLocalDockerUrl) return trimmed;
+
+  const configuredUrl =
+    activeSupabaseUrl !== undefined
+      ? activeSupabaseUrl
+      : ((import.meta as any).env?.VITE_SUPABASE_URL as string | undefined) || "";
+  const isConfiguredLocal = /^https?:\/\/(127\.0\.0\.1|localhost):54321/i.test(configuredUrl);
+
+  return isConfiguredLocal ? trimmed : null;
+}
+
+/**
+ * Extrai bucket e caminho de ficheiro de um URL público do Supabase Storage ativo.
  */
 export function extractStorageLocationFromUrl(
   url?: string | null
 ): { bucket: string; path: string } | null {
-  if (!url || url.startsWith("data:")) return null;
+  const safeUrl = sanitizeLegacyStorageUrl(url);
+  if (!safeUrl || safeUrl.startsWith("data:")) return null;
   try {
     const marker = "/storage/v1/object/public/";
-    const idx = url.indexOf(marker);
+    const idx = safeUrl.indexOf(marker);
     if (idx === -1) return null;
-    const after = url.slice(idx + marker.length).split("?")[0];
+    const after = safeUrl.slice(idx + marker.length).split("?")[0];
     const slashIdx = after.indexOf("/");
     if (slashIdx <= 0) return null;
     const bucket = after.slice(0, slashIdx);

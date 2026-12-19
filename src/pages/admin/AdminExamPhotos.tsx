@@ -8,13 +8,14 @@ import { Input } from "@/components/ui/input";
 import {
   Camera, FileText, Trash2, User, Clock, Search,
   RefreshCw, ImageOff, Eye, Download, ChevronDown, ChevronUp,
-  AlertTriangle, Shield, CheckCircle2, UserCheck, ShieldAlert
+  AlertTriangle, Shield, CheckCircle2, UserCheck, ShieldAlert, RotateCcw
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { ExamProctoringReportModal } from "@/components/exam/ExamProctoringReportModal";
 import { compareFaces } from "@/lib/faceVerification";
+import { authorizeStudentRetake } from "@/lib/assessmentRetakeService";
 
 type Photo = {
   id: string;
@@ -41,6 +42,37 @@ export default function AdminExamPhotos() {
     testTitle: string;
   } | null>(null);
   const [isReanalyzing, setIsReanalyzing] = useState(false);
+  const [retakingKey, setRetakingKey] = useState<string | null>(null);
+
+  const handleQuickRetake = async (
+    studentId: string,
+    testId: string,
+    studentName: string,
+    testTitle: string
+  ) => {
+    const key = `${testId}_${studentId}`;
+    setRetakingKey(key);
+    try {
+      await authorizeStudentRetake({
+        studentId,
+        testId,
+        reason: "Repetição autorizada pela administração em Supervisão de Fotos",
+      });
+      toast({
+        title: "Repetição autorizada",
+        description: `${studentName} já pode repetir "${testTitle}".`,
+      });
+      queryClient.invalidateQueries();
+    } catch (err: any) {
+      toast({
+        title: "Erro ao mandar repetir",
+        description: err?.message || "Não foi possível autorizar a repetição.",
+        variant: "destructive",
+      });
+    } finally {
+      setRetakingKey((curr) => (curr === key ? null : curr));
+    }
+  };
 
   const handleReanalyze = async (photo: Photo) => {
     const refUrl = profiles[photo.student_id]?.reference_photo_url;
@@ -433,6 +465,25 @@ export default function AdminExamPhotos() {
                               >
                                 Relatório Análise Humana
                               </Button>
+                              {testId !== "geral" && (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  disabled={retakingKey === `${testId}_${studentId}`}
+                                  className="h-7 text-xs gap-1"
+                                  onClick={() =>
+                                    handleQuickRetake(
+                                      studentId,
+                                      testId,
+                                      studentName,
+                                      testInfo?.title || "Avaliação"
+                                    )
+                                  }
+                                >
+                                  <RotateCcw className={`h-3 w-3 ${retakingKey === `${testId}_${studentId}` ? "animate-spin" : ""}`} />
+                                  {retakingKey === `${testId}_${studentId}` ? "A libertar..." : "Mandar Repetir"}
+                                </Button>
+                              )}
                             </div>
                           </div>
 
@@ -721,6 +772,7 @@ export default function AdminExamPhotos() {
           testId={selectedReport.testId}
           studentName={selectedReport.studentName}
           testTitle={selectedReport.testTitle}
+          onRetakeAuthorized={() => queryClient.invalidateQueries()}
         />
       )}
     </DashboardLayout>

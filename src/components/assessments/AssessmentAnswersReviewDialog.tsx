@@ -11,10 +11,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { CheckCircle2, XCircle, Save, User, AlignLeft, Loader2 } from "lucide-react";
+import { CheckCircle2, XCircle, Save, User, AlignLeft, Loader2, RotateCcw } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { authorizeStudentRetake } from "@/lib/assessmentRetakeService";
 import {
   calculateGradedTotalScore,
   getOptionText,
@@ -45,6 +46,7 @@ export function AssessmentAnswersReviewDialog({
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
   const [savingStudentId, setSavingStudentId] = useState<string | null>(null);
+  const [retakingStudentId, setRetakingStudentId] = useState<string | null>(null);
   const [results, setResults] = useState<any[]>([]);
   const [answersByStudent, setAnswersByStudent] = useState<Record<string, any[]>>({});
   const [profilesMap, setProfilesMap] = useState<Record<string, any>>({});
@@ -153,9 +155,10 @@ export function AssessmentAnswersReviewDialog({
         const question = questions.find((q: any) => q.id === ans.question_id);
         if (!question) continue;
 
+        const draft = drafts[ans.id] || { points: "", feedback: "" };
+
         if (isOpenEndedQuestion(question)) {
           const maxPts = getQuestionPoints(question);
-          const draft = drafts[ans.id] || { points: "", feedback: "" };
           const parsedPts = parseFloat(draft.points);
           const clampedPts = Number.isFinite(parsedPts)
             ? Math.min(maxPts, Math.max(0, parsedPts))
@@ -175,6 +178,18 @@ export function AssessmentAnswersReviewDialog({
 
           updatedAnswersForScore.push({ ...ans, points_awarded: clampedPts });
         } else {
+          // Também permitir feedback docente em perguntas de múltipla escolha
+          if (draft.feedback.trim() !== (ans.teacher_feedback || "")) {
+            const { error: mcErr } = await (supabase as any)
+              .from("student_answers")
+              .update({
+                teacher_feedback: draft.feedback.trim() || null,
+                graded_by: user.id,
+                graded_at: new Date().toISOString(),
+              })
+              .eq("id", ans.id);
+            if (mcErr) throw mcErr;
+          }
           updatedAnswersForScore.push(ans);
         }
       }
@@ -200,9 +215,26 @@ export function AssessmentAnswersReviewDialog({
 
       if (resUpdErr) throw resUpdErr;
 
+      // Notificar estudante automaticamente quando a correção manual/feedback é concluída
+      await (supabase as any)
+        .from("notifications")
+        .insert({
+          user_id: studentId,
+          title: "Avaliação corrigida",
+          message: `A tua avaliação "${test?.title || test?.name || "Avaliação"}" foi corrigida (${totalScore}/${maxScore} pontos). Consulta os resultados e comentários do docente.`,
+          type: "general",
+          link: "/student/results",
+          metadata: {
+            test_id: test.id,
+            score: totalScore,
+            max_score: maxScore,
+          },
+        })
+        .then(undefined, () => undefined);
+
       toast({
         title: "Correção guardada!",
-        description: `Nota atualizada para ${totalScore}/${maxScore} pontos.`,
+        description: `Nota atualizada para ${totalScore}/${maxScore} pontos e estudante notificado.`,
       });
 
       await loadData();
@@ -215,6 +247,32 @@ export function AssessmentAnswersReviewDialog({
       });
     } finally {
       setSavingStudentId(null);
+    }
+  };
+
+  const handleAuthorizeRetake = async (studentId: string, studentName: string) => {
+    if (!test?.id) return;
+    setRetakingStudentId(studentId);
+    try {
+      await authorizeStudentRetake({
+        studentId,
+        testId: test.id,
+        reason: "Repetição autorizada na revisão da avaliação",
+      });
+      toast({
+        title: "Repetição autorizada",
+        description: `${studentName} já pode repetir "${test?.title || test?.name || "esta avaliação"}".`,
+      });
+      await loadData();
+      onGraded?.();
+    } catch (err: any) {
+      toast({
+        title: "Erro ao mandar repetir",
+        description: err?.message || "Não foi possível autorizar a repetição.",
+        variant: "destructive",
+      });
+    } finally {
+      setRetakingStudentId(null);
     }
   };
 
@@ -243,7 +301,33 @@ export function AssessmentAnswersReviewDialog({
               const questions = test?.questions || [];
               const hasOpen = questions.some((q: any) => isOpenEndedQuestion(q));
 
-              return (
+              const handleAuthorizeRetake = async (studentId: string, studentName: string) => {
+    if (!test?.id) return;
+    setRetakingStudentId(studentId);
+    try {
+      await authorizeStudentRetake({
+        studentId,
+        testId: test.id,
+        reason: "Repetição autorizada na revisão da avaliação",
+      });
+      toast({
+        title: "Repetição autorizada",
+        description: `${studentName} já pode repetir "${test?.title || test?.name || "esta avaliação"}".`,
+      });
+      await loadData();
+      onGraded?.();
+    } catch (err: any) {
+      toast({
+        title: "Erro ao mandar repetir",
+        description: err?.message || "Não foi possível autorizar a repetição.",
+        variant: "destructive",
+      });
+    } finally {
+      setRetakingStudentId(null);
+    }
+  };
+
+  return (
                 <Card key={res.student_id} className="border-primary/20">
                   <CardContent className="p-4 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
@@ -260,7 +344,7 @@ export function AssessmentAnswersReviewDialog({
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         {res.manual_grading_pending && (
                           <Badge className="bg-amber-500/15 text-amber-700 border-0 text-[10px]">
                             Correção pendente
@@ -269,6 +353,17 @@ export function AssessmentAnswersReviewDialog({
                         <Badge variant="outline" className="text-xs font-semibold">
                           Nota: {res.score ?? 0}/{res.max_score ?? 0} pt
                         </Badge>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={retakingStudentId === res.student_id}
+                          onClick={() => handleAuthorizeRetake(res.student_id, student?.full_name || "Estudante")}
+                          className="h-7 text-xs gap-1"
+                        >
+                          <RotateCcw className={`h-3 w-3 ${retakingStudentId === res.student_id ? "animate-spin" : ""}`} />
+                          {retakingStudentId === res.student_id ? "A libertar..." : "Mandar Repetir"}
+                        </Button>
                       </div>
                     </div>
 
@@ -280,7 +375,33 @@ export function AssessmentAnswersReviewDialog({
 
                         if (openQ) {
                           const draft = ans ? drafts[ans.id] || { points: "", feedback: "" } : null;
-                          return (
+                          const handleAuthorizeRetake = async (studentId: string, studentName: string) => {
+    if (!test?.id) return;
+    setRetakingStudentId(studentId);
+    try {
+      await authorizeStudentRetake({
+        studentId,
+        testId: test.id,
+        reason: "Repetição autorizada na revisão da avaliação",
+      });
+      toast({
+        title: "Repetição autorizada",
+        description: `${studentName} já pode repetir "${test?.title || test?.name || "esta avaliação"}".`,
+      });
+      await loadData();
+      onGraded?.();
+    } catch (err: any) {
+      toast({
+        title: "Erro ao mandar repetir",
+        description: err?.message || "Não foi possível autorizar a repetição.",
+        variant: "destructive",
+      });
+    } finally {
+      setRetakingStudentId(null);
+    }
+  };
+
+  return (
                             <div
                               key={q.id}
                               className="p-3 rounded-lg bg-muted/40 border space-y-2.5"
@@ -353,42 +474,60 @@ export function AssessmentAnswersReviewDialog({
                         const isCorrect = Boolean(
                           selectedOpt && correctOpt && selectedOpt.id === correctOpt.id
                         );
+                        const mcDraft = ans ? drafts[ans.id] || { points: "", feedback: "" } : null;
 
                         return (
                           <div
                             key={q.id}
-                            className="p-3 rounded-lg bg-muted/30 border flex items-start justify-between gap-3"
+                            className="p-3 rounded-lg bg-muted/30 border space-y-2"
                           >
-                            <div className="space-y-1">
-                              <p className="text-sm font-medium">
-                                {idx + 1}. {getQuestionText(q)}
-                              </p>
-                              <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-                                {isCorrect ? (
-                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                                ) : (
-                                  <XCircle className="h-3.5 w-3.5 text-destructive shrink-0" />
-                                )}
-                                Resposta:{" "}
-                                <span className="font-medium text-foreground">
-                                  {selectedOpt ? getOptionText(selectedOpt) : "Não respondida"}
-                                </span>
-                              </p>
-                              {!isCorrect && correctOpt && (
-                                <p className="text-xs text-emerald-700">
-                                  Correta: {getOptionText(correctOpt)}
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="space-y-1">
+                                <p className="text-sm font-medium">
+                                  {idx + 1}. {getQuestionText(q)}
                                 </p>
-                              )}
+                                <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+                                  {isCorrect ? (
+                                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                  ) : (
+                                    <XCircle className="h-3.5 w-3.5 text-destructive shrink-0" />
+                                  )}
+                                  Resposta:{" "}
+                                  <span className="font-medium text-foreground">
+                                    {selectedOpt ? getOptionText(selectedOpt) : "Não respondida"}
+                                  </span>
+                                </p>
+                                {!isCorrect && correctOpt && (
+                                  <p className="text-xs text-emerald-700">
+                                    Correta: {getOptionText(correctOpt)}
+                                  </p>
+                                )}
+                              </div>
+                              <Badge variant="outline" className="text-[10px] shrink-0">
+                                {isCorrect ? maxPts : 0}/{maxPts} pt
+                              </Badge>
                             </div>
-                            <Badge variant="outline" className="text-[10px] shrink-0">
-                              {isCorrect ? maxPts : 0}/{maxPts} pt
-                            </Badge>
+                            {ans && mcDraft && (
+                              <div>
+                                <Input
+                                  value={mcDraft.feedback}
+                                  onChange={(e) =>
+                                    setDrafts((prev) => ({
+                                      ...prev,
+                                      [ans.id]: { ...mcDraft, feedback: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="Comentário / explicação opcional para o estudante..."
+                                  className="h-7 text-xs bg-background"
+                                />
+                              </div>
+                            )}
                           </div>
                         );
                       })}
                     </div>
 
-                    {hasOpen && studentAnswers.length > 0 && (
+                    {studentAnswers.length > 0 && (
                       <div className="flex justify-end pt-1">
                         <Button
                           size="sm"
@@ -401,7 +540,7 @@ export function AssessmentAnswersReviewDialog({
                           ) : (
                             <Save className="h-3.5 w-3.5" />
                           )}
-                          Guardar Correção
+                          {hasOpen ? "Guardar Correção & Notificar" : "Guardar Feedback & Notificar"}
                         </Button>
                       </div>
                     )}

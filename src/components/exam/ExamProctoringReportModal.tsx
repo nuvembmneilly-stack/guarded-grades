@@ -33,12 +33,17 @@ import {
   Clipboard,
   Monitor,
   Globe,
+  RotateCcw,
 } from "lucide-react";
 import {
   PROCTORING_EVENT_TYPES,
   ProctoringEventType,
+  NormalizedProctoringEvent,
   calculateSuspicionIndex,
+  filterAndNormalizeProctoringEvents,
+  parseActivityDetails,
 } from "@/lib/proctoringEvents";
+import { authorizeStudentRetake } from "@/lib/assessmentRetakeService";
 import { useToast } from "@/hooks/use-toast";
 
 interface ExamProctoringReportModalProps {
@@ -48,6 +53,7 @@ interface ExamProctoringReportModalProps {
   testId: string;
   studentName?: string;
   testTitle?: string;
+  onRetakeAuthorized?: () => void;
 }
 
 export function ExamProctoringReportModal({
@@ -57,15 +63,19 @@ export function ExamProctoringReportModal({
   testId,
   studentName = "Estudante",
   testTitle = "Avaliação",
+  onRetakeAuthorized,
 }: ExamProctoringReportModalProps) {
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
-  const [events, setEvents] = useState<any[]>([]);
+  const [events, setEvents] = useState<NormalizedProctoringEvent[]>([]);
+  const [previousEvents, setPreviousEvents] = useState<NormalizedProctoringEvent[]>([]);
+  const [includePreviousAttempts, setIncludePreviousAttempts] = useState(false);
   const [photos, setPhotos] = useState<any[]>([]);
   const [referencePhotoUrl, setReferencePhotoUrl] = useState<string | null>(null);
   const [verdict, setVerdict] = useState<"approved" | "requires_info" | "invalidated" | null>(null);
   const [professorNotes, setProfessorNotes] = useState("");
   const [savingVerdict, setSavingVerdict] = useState(false);
+  const [authorizingRetake, setAuthorizingRetake] = useState(false);
   const [savedVerdict, setSavedVerdict] = useState<string | null>(null);
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
 
@@ -74,66 +84,68 @@ export function ExamProctoringReportModal({
 
     async function loadData() {
       setLoading(true);
+      setEvents([]);
+      setPreviousEvents([]);
+      setIncludePreviousAttempts(false);
+      setVerdict(null);
+      setProfessorNotes("");
+      setSavedVerdict(null);
       try {
-        // 1. Buscar Perfil & Foto de Referência do Estudante
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("full_name, reference_photo_url, avatar_url")
-          .eq("id", studentId)
-          .single();
-        if (profile) {
-          setReferencePhotoUrl((profile as any).reference_photo_url || profile.avatar_url || null);
-        }
+        // 1. Buscar Perfil, Registo da Tentativa, Logs de Atividade e Fotos em paralelo
+        const [profileRes, existingResultRes, logsRes, examPhotosRes] = await Promise.all([
+          supabase
+            .from("profiles")
+            .select("full_name, reference_photo_url, avatar_url")
+            .eq("id", studentId)
+            .single(),
+          (supabase as any)
+            .from("exam_results")
+            .select("status, started_at, finished_at, tab_switches, score, max_score")
+            .eq("student_id", studentId)
+            .eq("test_id", testId)
+            .maybeSingle(),
+          (supabase as any)
+            .from("activity_logs")
+            .select("*")
+            .eq("user_id", studentId)
+            .order("created_at", { ascending: false })
+            .limit(500),
+          (supabase as any)
+            .from("exam_photos")
+            .select("*")
+            .eq("student_id", studentId)
+            .eq("test_id", testId)
+            .order("captured_at", { ascending: false }),
+        ]);
 
-        // 2. Buscar Eventos de Proctoring nos Activity Logs
-        const { data: logs } = await (supabase as any)
-          .from("activity_logs")
-          .select("*")
-          .eq("user_id", studentId)
-          .order("created_at", { ascending: false });
+        const profile = profileRes.data;
+        const existingResult = existingResultRes.data;
+        const logs = logsRes.data;
+        const examPhotos = examPhotosRes.data;
 
-        const filteredEvents = (logs || [])
-          .filter((l: any) => {
-            const d = l.details || {};
-            return d.test_id === testId || l.action?.startsWith("proctoring_") || l.action === "tab_switch";
-          })
-          .map((l: any) => {
-            const d = l.details || {};
-            let eventType: ProctoringEventType = d.event_type || "mudanca_separador";
-            if (l.action === "tab_switch") eventType = "mudanca_separador";
-            if (l.action === "proctoring_rosto_desaparecido") eventType = "rosto_desaparecido";
-            if (l.action === "proctoring_varios_rostos") eventType = "varios_rostos";
-            if (l.action === "proctoring_pagina_abandonada") eventType = "pagina_abandonada";
-            if (l.action === "proctoring_tentativa_copia") eventType = "tentativa_copia";
-            if (l.action === "proctoring_tentativa_cola") eventType = "tentativa_cola";
-            if (l.action === "proctoring_saida_modo_exame") eventType = "saida_modo_exame";
-            if (l.action === "proctoring_sessao_anormal") eventType = "sessao_anormal";
+        setReferencePhotoUrl((profile as any)?.reference_photo_url || profile?.avatar_url || null);
 
-            const meta = PROCTORING_EVENT_TYPES[eventType] || PROCTORING_EVENT_TYPES.mudanca_separador;
-
-            return {
-              id: l.id,
-              event_type: eventType,
-              title: d.title || meta.title,
-              description: d.description || meta.description,
-              timestamp: l.created_at,
-              photo_url: d.photo_url || null,
-              severity: d.severity || meta.severity,
-              icon: meta.icon,
-            };
+        // 2. Filtrar eventos estritamente para esta avaliação e tentativa atual, removendo falsos positivos e duplicados
+        const { events: currentSessionEvents, previousEvents: olderEvents } =
+          filterAndNormalizeProctoringEvents(logs || [], testId, {
+            sessionStartedAt: existingResult?.started_at || null,
           });
 
-        setEvents(filteredEvents);
+        setEvents(currentSessionEvents);
+        setPreviousEvents(olderEvents);
 
-        // 3. Buscar Fotos de Exame
-        const { data: examPhotos } = await (supabase as any)
-          .from("exam_photos")
-          .select("*")
-          .eq("student_id", studentId)
-          .eq("test_id", testId)
-          .order("captured_at", { ascending: false });
-
-        setPhotos(examPhotos || []);
+        // 3. Fotos de Exame (priorizar capturas da tentativa atual se existirem)
+        const allPhotos = examPhotos || [];
+        if (existingResult?.started_at && allPhotos.length > 0) {
+          const startMs = new Date(existingResult.started_at).getTime() - 5000;
+          const currentPhotos = allPhotos.filter((p: any) => {
+            const capMs = p.captured_at ? new Date(p.captured_at).getTime() : NaN;
+            return !Number.isFinite(capMs) || capMs >= startMs;
+          });
+          setPhotos(currentPhotos.length > 0 ? currentPhotos : allPhotos);
+        } else {
+          setPhotos(allPhotos);
+        }
 
         // 4. Buscar avaliação / parecer prévio
         const localKey = `verdict_${studentId}_${testId}`;
@@ -141,30 +153,27 @@ export function ExamProctoringReportModal({
         if (localStored) {
           try {
             const parsed = JSON.parse(localStored);
-            if (parsed.verdict) setVerdict(parsed.verdict);
+            if (parsed.verdict) {
+              setVerdict(parsed.verdict);
+              setSavedVerdict(parsed.verdict);
+            }
             if (parsed.notes) setProfessorNotes(parsed.notes);
           } catch {}
         } else {
           // Buscar parecer nos logs de atividade
-          const verdictLog = (logs || []).find((l: any) =>
-            l.action === "teacher_verdict_submitted" && l.details?.test_id === testId
-          );
-          if (verdictLog?.details) {
-            if (verdictLog.details.verdict) setVerdict(verdictLog.details.verdict);
-            if (verdictLog.details.notes) setProfessorNotes(verdictLog.details.notes);
-          } else {
-            const { data: existingResult } = await (supabase as any)
-              .from("exam_results")
-              .select("status")
-              .eq("student_id", studentId)
-              .eq("test_id", testId)
-              .maybeSingle();
-
-            if (existingResult?.status) {
-              if (existingResult.status === "invalidated") setVerdict("invalidated");
-              else if (existingResult.status === "requires_info") setVerdict("requires_info");
-              else if (existingResult.status === "approved" || existingResult.status === "completed") setVerdict("approved");
-            }
+          const verdictLog = (logs || []).find((l: any) => {
+            const d = parseActivityDetails(l.details);
+            return l.action === "teacher_verdict_submitted" && d.test_id === testId;
+          });
+          const verdictDetails = verdictLog ? parseActivityDetails(verdictLog.details) : null;
+          if (verdictDetails?.verdict) {
+            setVerdict(verdictDetails.verdict);
+            setSavedVerdict(verdictDetails.verdict);
+            if (verdictDetails.notes) setProfessorNotes(verdictDetails.notes);
+          } else if (existingResult?.status) {
+            if (existingResult.status === "invalidated") setVerdict("invalidated");
+            else if (existingResult.status === "requires_info") setVerdict("requires_info");
+            else if (existingResult.status === "approved" || existingResult.status === "completed") setVerdict("approved");
           }
         }
       } catch (err) {
@@ -177,7 +186,8 @@ export function ExamProctoringReportModal({
     loadData();
   }, [open, studentId, testId]);
 
-  const suspicion = calculateSuspicionIndex(events);
+  const displayedEvents = includePreviousAttempts ? [...events, ...previousEvents] : events;
+  const suspicion = calculateSuspicionIndex(displayedEvents);
 
   const handleSaveVerdict = async () => {
     if (!verdict) {
@@ -264,9 +274,34 @@ export function ExamProctoringReportModal({
     }
   };
 
+  const handleAuthorizeRetake = async () => {
+    setAuthorizingRetake(true);
+    try {
+      await authorizeStudentRetake({
+        studentId,
+        testId,
+        reason: professorNotes?.trim() || "Repetição autorizada pelo relatório de análise humana",
+      });
+      toast({
+        title: "Repetição autorizada",
+        description: `${studentName} já pode repetir "${testTitle}" e foi notificado.`,
+      });
+      onRetakeAuthorized?.();
+      onOpenChange(false);
+    } catch (err: any) {
+      toast({
+        title: "Erro ao autorizar repetição",
+        description: err?.message || "Não foi possível libertar nova tentativa.",
+        variant: "destructive",
+      });
+    } finally {
+      setAuthorizingRetake(false);
+    }
+  };
+
   // Contadores por tipo de evento
   const countByType = (type: ProctoringEventType) =>
-    events.filter((e) => e.event_type === type).length;
+    displayedEvents.filter((e) => e.event_type === type).length;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -298,7 +333,7 @@ export function ExamProctoringReportModal({
             </span>
             <span>•</span>
             <span className="flex items-center gap-1">
-              <Clock className="w-3.5 h-3.5 text-white/75" /> {events.length} eventos registados
+              <Clock className="w-3.5 h-3.5 text-white/75" /> {displayedEvents.length} eventos registados
             </span>
           </div>
         </div>
@@ -407,11 +442,26 @@ export function ExamProctoringReportModal({
 
               {/* Linha do Tempo de Eventos Cronológicos */}
               <div className="space-y-3">
-                <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-primary" /> Linha do Tempo de Eventos Suspeitos ({events.length})
-                </h3>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-primary" /> Linha do Tempo de Eventos Suspeitos ({displayedEvents.length})
+                  </h3>
+                  {previousEvents.length > 0 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 text-[11px] text-muted-foreground hover:text-foreground"
+                      onClick={() => setIncludePreviousAttempts((prev) => !prev)}
+                    >
+                      {includePreviousAttempts
+                        ? "Mostrar apenas tentativa atual"
+                        : `Incluir ${previousEvents.length} evento(s) de tentativas anteriores`}
+                    </Button>
+                  )}
+                </div>
 
-                {events.length === 0 ? (
+                {displayedEvents.length === 0 ? (
                   <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 rounded-xl p-6 text-center text-xs space-y-1">
                     <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-600 dark:text-emerald-400 mb-1" />
                     <p className="font-bold text-sm">Nenhum evento suspeito registado</p>
@@ -419,7 +469,7 @@ export function ExamProctoringReportModal({
                   </div>
                 ) : (
                   <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                    {events.map((ev, index) => (
+                    {displayedEvents.map((ev, index) => (
                       <div
                         key={ev.id || index}
                         className="bg-card border border-border rounded-xl p-3.5 flex items-start justify-between gap-3 hover:border-primary/40 transition-colors shadow-2xs"
@@ -578,10 +628,23 @@ export function ExamProctoringReportModal({
                   />
                 </div>
 
-                <div className="flex justify-between items-center gap-3 pt-2 border-t border-border">
-                  <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-                    Fechar
-                  </Button>
+                <div className="flex flex-wrap justify-between items-center gap-3 pt-2 border-t border-border">
+                  <div className="flex items-center gap-2">
+                    <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+                      Fechar
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={handleAuthorizeRetake}
+                      disabled={authorizingRetake || savingVerdict}
+                      className="gap-1.5 text-xs"
+                    >
+                      <RotateCcw className={`w-3.5 h-3.5 ${authorizingRetake ? "animate-spin" : ""}`} />
+                      {authorizingRetake ? "A libertar..." : "Mandar Repetir Avaliação"}
+                    </Button>
+                  </div>
                   <Button
                     size="sm"
                     onClick={handleSaveVerdict}
